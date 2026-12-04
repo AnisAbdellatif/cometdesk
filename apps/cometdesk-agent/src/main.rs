@@ -31,6 +31,15 @@ mod session;
 mod update;
 mod volume;
 
+// The agent is reachable by any paired peer: it must never contain the SYSTEM-level parts of
+// desktop-kit, even if another workspace member turns them on through feature unification.
+const _: () = assert!(
+    !desktop_kit::HAS_SYSTEM
+        && !desktop_kit::HAS_UAC
+        && !desktop_kit::HAS_UIA
+        && !desktop_kit::HAS_PROCESS
+);
+
 use std::io::Write;
 use std::net::ToSocketAddrs;
 use std::process::ExitCode;
