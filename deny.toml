@@ -45,6 +45,10 @@ ignore = [
     # (dimpl -> p256/p384 -> elliptic-curve 0.13) with ephemeral per-session keys. Remove
     # when str0m/dimpl move to elliptic-curve 0.14.
     { id = "RUSTSEC-2026-0387", reason = "no fixed crypto-bigint 0.5.x; via str0m DTLS" },
+    # curve25519-dalek 4.1.3 (x25519-dalek -> dimpl, str0m's DTLS) has the AVX-512 scalar-mult bug,
+    # but only on nightly with a cfg or runtime AVX-512 selection we never enable; x25519 is
+    # unaffected. snow's copy is already 5.1.0. Remove when dimpl moves to x25519-dalek 3.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend only (not enabled); via str0m DTLS" },
 ]
 
 [sources]

@@ -65,6 +65,7 @@ fn run(mut clip: Clipboard, cmds: mpsc::Receiver<ClipCommand>, local: mpsc::Send
     let mut tick = 0u32;
     // Whatever is on the clipboard at start-up counts as already seen.
     if !sensitive_checker.is_sensitive()
+        && !desktop_kit::clipboard::concealed()
         && let Some(c) = read(&mut clip, true)
     {
         dedup.observe_local(c.key());
@@ -90,7 +91,7 @@ fn run(mut clip: Clipboard, cmds: mpsc::Receiver<ClipCommand>, local: mpsc::Send
                 let previous = match restore.take() {
                     Some(r) => r.previous,
                     None => {
-                        if sensitive_checker.is_sensitive() {
+                        if sensitive_checker.is_sensitive() || desktop_kit::clipboard::concealed() {
                             None
                         } else {
                             read(&mut clip, true)
@@ -135,6 +136,10 @@ fn run(mut clip: Clipboard, cmds: mpsc::Receiver<ClipCommand>, local: mpsc::Send
             continue;
         }
         if sensitive_checker.is_sensitive() {
+            continue;
+        }
+        if desktop_kit::clipboard::concealed() {
+            log!("clipboard content marked concealed/transient: not shared");
             continue;
         }
         tick = tick.wrapping_add(1);
