@@ -2,7 +2,8 @@
 # Packages the console as dist/CometDesk-<version>-<arch>.dmg: a CometDesk.app bundle (with the
 # agent programs from dist/agents in Resources, rebuilt by scripts/build-agents.sh)
 # ad-hoc signed, inside a disk image with an Applications shortcut.
-# Set CODESIGN_IDENTITY to a Developer ID to sign (and notarize, see below) for distribution instead of ad-hoc.
+# Signs with the Developer ID Application identity found in the keychain (or CODESIGN_IDENTITY);
+# ad-hoc when there is none. Notarized only when ASC_KEY_PATH or NOTARY_PROFILE is set, see below.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -44,6 +45,12 @@ cat >"$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 
+# Default to a Developer ID Application identity from the keychain (local builds); CI imports
+# one the same way. Ad-hoc only when there is none. Notarization stays opt-in (see below).
+if [ -z "${CODESIGN_IDENTITY:-}" ]; then
+	CODESIGN_IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null |
+		sed -n 's/.*"\(Developer ID Application.*\)"/\1/p' | head -1)
+fi
 IDENTITY=${CODESIGN_IDENTITY:--}
 if [ "$IDENTITY" = "-" ]; then
 	# Ad-hoc (local dev): one-shot deep sign, no hardened runtime. Unchanged.
