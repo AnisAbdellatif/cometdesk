@@ -8,3 +8,8 @@ otg:
             start: true
             host_mac: "02:47:4b:56:4d:01"
             kvm_mac: "02:47:4b:56:4d:02"
+        # V1.10.3+ firmware: the UVC camera and RNDIS both link /os_desc/b.1, so kvmd-otg
+        # dies with FileExistsError and the gadget never binds. The camera is not used here.
+        camera:
+            enabled: false
+            start: false

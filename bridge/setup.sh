@@ -90,10 +90,25 @@ fi
 if [ "$restart_otg" = 1 ]; then
 	echo "restarting kvmd-otg (USB re-enumerates)"
 	/etc/init.d/S50kvmd-otg restart >/dev/null
-	for _ in 1 2 3 4 5 6 7 8 9 10; do
-		[ -e /sys/class/net/usb0 ] && break
-		sleep 1
-	done
+	wait_usb0() {
+		for _ in 1 2 3 4 5 6 7 8 9 10; do
+			[ -e /sys/class/net/usb0 ] && return 0
+			sleep 1
+		done
+		return 1
+	}
+	if ! wait_usb0; then
+		# kvmd-otg stop aborts (ENODEV) when the gadget is not bound, leaving a half-built gadget
+		# that makes the next start fail with FileExistsError. Remove it by hand and start again.
+		echo "stale USB gadget: removing it"
+		G=/sys/kernel/config/usb_gadget/rockchip
+		echo "" >$G/UDC 2>/dev/null
+		find $G -type l -exec rm -f {} + 2>/dev/null
+		find $G -depth -type d -exec rmdir {} + 2>/dev/null
+		rm -rf /run/kvmd/otg
+		/etc/init.d/S50kvmd-otg start >/dev/null
+		wait_usb0 || true
+	fi
 fi
 
 /etc/init.d/S99cometdesk-bridge restart >/dev/null
