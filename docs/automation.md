@@ -1,5 +1,47 @@
 # Automation
 
+Two ways in: `cometdesk-mcp` for AI agents (headless), and the GUI's control socket for scripts and
+for testing the GUI itself.
+
+## AI agents: `cometdesk-mcp`
+
+An [MCP](https://modelcontextprotocol.io) server over stdin/stdout. The agent sees the target's
+screen as images and acts as its keyboard and mouse. It needs no window, GPU or running GUI, and
+nothing installed on the target, so firmware screens and boot menus work too. macOS and Linux.
+
+```sh
+cargo build --release -p cometdesk-mcp
+claude mcp add cometdesk -- /path/to/cometdesk/target/release/cometdesk-mcp --host 192.168.1.5
+```
+
+The password comes from `COMETDESK_PASSWORD`, in the environment or in a `.env` in the folder the
+client starts the server in (or a parent). Some clients do not pass their environment on: use the
+`.env`, or the client's own setting for server variables. Flags: `--host`, `--user`, `--keymap de`
+(the layout set on the target; default: the device's setting), `--target-macos`.
+
+| tool | what |
+|---|---|
+| `status` | connection, video signal and resolution, layout, Caps Lock, power |
+| `screenshot` | JPEG fitted to 1400x800, or `full` size; `frames` for a short sequence |
+| `wait` | returns a screenshot once the screen is `stable`, or on the first `change` |
+| `type`, `key` | text in the target's layout; keys and combinations by W3C code, with `repeat` |
+| `click`, `drag`, `scroll` | in pixels of the latest screenshot |
+| `power` | ATX power and reset |
+
+- It connects on the first tool call and keeps one session, so the device's encoder runs until the
+  client stops the server.
+- **It has full control of the target**, including `power`. Let your MCP client ask before the
+  input tools, or allow them only for a machine you can afford to lose. What is on the target's
+  screen reaches the model, passwords included.
+- Ending the session on the device (kick) stops the agent: the server does not reconnect by itself.
+- With 2FA the first call fails and asks for a code, which the agent passes to `status`.
+- Virtual media, Wake-on-LAN and encoder settings: `cometdesk-cli` (`--yes` skips the questions).
+
+Try it without hardware: start `cargo run -p cometdesk-mock -- --atx` and use the host and password
+it prints. The mock always shows the same tiny picture.
+
+## The GUI's control socket
+
 Scripts and agents can drive the GUI over a local control socket.
 
 ```

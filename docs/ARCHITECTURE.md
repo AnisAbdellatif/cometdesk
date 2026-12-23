@@ -7,6 +7,7 @@ Crate dependencies (arrows = "depends on"):
                    ├─> cometdesk-clip   (no cometdesk deps; shared with the agent)
                    └─> cometdesk
     cometdesk-cli ──> cometdesk, cometdesk-media, cometdesk-view
+    cometdesk-mcp ──> cometdesk   (headless: no window, GPU or video decoder)
     cometdesk-agent ─> cometdesk-clip, desktop-kit   (runs on the target machine)
     cometdesk-mock     (no cometdesk deps; dev-dependency of the SDK, media and CLI tests)
 
@@ -24,6 +25,8 @@ Crate dependencies (arrows = "depends on"):
   [desktop-kit](https://github.com/AnisAbdellatif/desktop-kit) library.
 - `cometdesk-mock`: dev-only fake GLKVM device (TLS, REST from recorded fixtures, `/api/ws`, looping
   H.264 on `/api/media/ws`) used by the SDK, media and CLI tests.
+- `cometdesk-mcp`: MCP server for AI agents. Screenshots come from the device's JPEG snapshots, input
+  goes through the SDK's HID path (`docs/automation.md`).
 - `bridge/`: Python relay on the Comet. The agent reaches it over the USB network link, the GUI
   through the Comet's nginx; it only forwards ciphertext (`docs/clipboard-bridge.md`).
 
