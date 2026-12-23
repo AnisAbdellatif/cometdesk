@@ -961,7 +961,7 @@ dependencies = [
 
 [[package]]
 name = "cometdesk"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "cometdesk-mock",
@@ -982,7 +982,7 @@ dependencies = [
 
 [[package]]
 name = "cometdesk-agent"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "arboard",
  "cometdesk-clip",
@@ -996,7 +996,7 @@ dependencies = [
 
 [[package]]
 name = "cometdesk-cli"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -1018,7 +1018,7 @@ dependencies = [
 
 [[package]]
 name = "cometdesk-clip"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.4.3",
  "png",
@@ -1032,7 +1032,7 @@ dependencies = [
 
 [[package]]
 name = "cometdesk-gui"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1067,7 +1067,7 @@ dependencies = [
 
 [[package]]
 name = "cometdesk-mcp"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1087,7 +1087,7 @@ dependencies = [
 
 [[package]]
 name = "cometdesk-media"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -1123,7 +1123,7 @@ dependencies = [
 
 [[package]]
 name = "cometdesk-view"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "cometdesk",
