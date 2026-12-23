@@ -5,7 +5,7 @@
 - `bridge.rs`: KVM-side RNDIS clipboard bridge installation, status, and removal.
 - `capabilities.rs`: Feature discovery probe across firmware endpoints.
 - `edid.rs`: Display EDID preset listing, reading, and switching.
-- `hid.rs`: REST HID endpoints (keymap list/switch, print, reset).
+- `hid.rs`: REST HID endpoints (keymap list/switch, print, reset) and print text chunking.
 - `info.rs`: Device hardware, firmware, and system info (`/api/info`).
 - `msd.rs`: Virtual media / Mass Storage Device image upload, mount, and removal (`/api/msd`).
 - `streamer.rs`: Video streamer status, quality, codec, resolution, and snapshot APIs (`/api/streamer`).

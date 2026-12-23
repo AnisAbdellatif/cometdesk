@@ -6,7 +6,7 @@ use std::io::Read;
 
 use anyhow::{Result, bail};
 use cometdesk::Session;
-use cometdesk::api::hid::PrintOptions;
+use cometdesk::api::hid::{CHUNK_CHARS, PrintOptions, chunks};
 
 pub async fn type_text(
     session: &Session,
@@ -25,9 +25,13 @@ pub async fn type_text(
     if text.is_empty() {
         bail!("nothing to type");
     }
-    session
-        .hid_print(&text, PrintOptions { keymap, slow })
-        .await?;
+    // One request per chunk, each short enough to be typed before the HTTP timeout.
+    let max = if slow { 100 } else { CHUNK_CHARS };
+    for chunk in chunks(&text, max) {
+        session
+            .hid_print(chunk, PrintOptions { keymap, slow })
+            .await?;
+    }
     println!("typed {} characters", text.chars().count());
     Ok(())
 }

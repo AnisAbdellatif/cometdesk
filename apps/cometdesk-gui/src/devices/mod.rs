@@ -143,9 +143,7 @@ impl DevicesUi {
             });
 
         // 4. Modals on top
-        if let Some(r) = self.form_modal(ui.ctx()) {
-            request = Some(r);
-        }
+        self.form_modal(ui.ctx());
         if let Some(r) = self.prompt_ui(ui.ctx()) {
             request = Some(r);
         }

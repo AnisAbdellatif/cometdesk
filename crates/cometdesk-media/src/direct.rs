@@ -278,10 +278,9 @@ async fn run(
                     None => {}
                 }
             }
-            ctl = ctl_rx.recv() => {
-                if let Some(Control::KeyFrame) = ctl {
-                    sink.send(Message::binary(vec![OP_KEY_REQUEST])).await?;
-                }
+            // `Some` only: a closed channel would win forever and starve the ping timer.
+            Some(Control::KeyFrame) = ctl_rx.recv() => {
+                sink.send(Message::binary(vec![OP_KEY_REQUEST])).await?;
             }
             _ = ping.tick() => {
                 missed_pongs += 1;

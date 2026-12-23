@@ -4,15 +4,15 @@
 use cometdesk::api::capabilities::Feature;
 use cometdesk_clip::{Hello, Info, SessionState};
 
-use crate::console::{Console, debug_view};
+use crate::console::Console;
+use crate::console::state::Confirm;
 use crate::theme;
 
 impl Console {
     /// What the agent reports, as a menu: for checking at a glance that the target is what
     /// the app assumes.
     pub(in crate::console) fn info_menu(&mut self, ui: &mut egui::Ui) {
-        let has_media =
-            self.caps.supports(Feature::Msd) || debug_view().as_deref() == Some("panel-target");
+        let has_media = self.caps.supports(Feature::Msd);
 
         let card_frame = egui::Frame::NONE
             .fill(theme::CARD)
@@ -238,9 +238,7 @@ impl Console {
             ui.painter()
                 .galley(title_pos, title_galley.clone(), theme::TEXT);
 
-            let mounted =
-                self.media.is_mounted() || debug_view().as_deref() == Some("panel-target");
-            if mounted {
+            if self.media.is_mounted() {
                 let status_font = egui::FontId::new(12.0, egui::FontFamily::Proportional);
                 let status_galley =
                     ui.painter()
@@ -276,7 +274,9 @@ impl Console {
                     bottom: 14,
                 })
                 .show(ui, |ui| {
-                    self.media.panel_ui(ui);
+                    if let Some(image) = self.media.panel_ui(ui) {
+                        self.confirm = Some(Confirm::DeleteImage(image));
+                    }
                 });
         }
     }

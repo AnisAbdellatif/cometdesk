@@ -31,12 +31,15 @@ pub enum UserEvent {
     Frame,
     /// Something shown in the UI changed.
     Refresh,
-    Connected(Box<Result<Connected, (ConnectRequest, ConnectError)>>),
+    /// Outcome of a connect attempt, with its `App::connect_attempt` number.
+    Connected(u64, Box<Result<Connected, (ConnectRequest, ConnectError)>>),
     Notice(String),
     /// A keychain password lookup for a device the user clicked Connect on finished.
     Password(SavedDevice, Option<String>),
-    /// The stored clipboard pairing secret loaded for the current console.
-    ClipSecret(cometdesk_clip::Secret),
+    /// The stored clipboard pairing secret of this device finished loading.
+    ClipSecret(SavedDevice, cometdesk_clip::Secret),
+    /// The pairing secret to set up this device's target with.
+    TargetSetup(SavedDevice, cometdesk_clip::Secret),
 }
 
 pub struct App {
@@ -51,7 +54,12 @@ pub struct App {
     devices: DevicesUi,
     console: Option<Console>,
     connecting: Option<String>,
+    /// Number of the latest connect attempt; results of older ones are ignored.
+    connect_attempt: u64,
     focused: bool,
+    occluded: bool,
+    /// Whether the target had the keyboard after the previous batch of events.
+    was_capturing: bool,
     /// egui must run before the next draw (input happened or it asked to repaint).
     egui_dirty: bool,
     /// When egui asked to be repainted next.
@@ -84,7 +92,10 @@ impl App {
             devices,
             console: None,
             connecting: None,
+            connect_attempt: 0,
             focused: true,
+            occluded: false,
+            was_capturing: false,
             egui_dirty: true,
             egui_repaint_at: None,
             cursor_px: None,

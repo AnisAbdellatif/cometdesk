@@ -11,10 +11,13 @@ use windows_sys::Win32::System::SystemInformation::{
 };
 use windows_sys::Win32::System::Threading::GetSystemTimes;
 use windows_sys::Win32::UI::Input::Ime::ImmGetDefaultIMEWnd;
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SendMessageW};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
+};
 
 const WM_IME_CONTROL: u32 = 0x0283;
 const IMC_GETOPENSTATUS: usize = 5;
+const IME_TIMEOUT_MS: u32 = 100;
 
 pub fn invalidate() {}
 
@@ -103,7 +106,18 @@ fn ime() -> Option<bool> {
         if wnd.is_null() {
             return None;
         }
-        Some(SendMessageW(wnd, WM_IME_CONTROL, IMC_GETOPENSTATUS, 0) != 0)
+        // The window belongs to the focused app, which may hang.
+        let mut open = 0;
+        let answered = SendMessageTimeoutW(
+            wnd,
+            WM_IME_CONTROL,
+            IMC_GETOPENSTATUS,
+            0,
+            SMTO_ABORTIFHUNG,
+            IME_TIMEOUT_MS,
+            &mut open,
+        );
+        (answered != 0).then_some(open != 0)
     }
 }
 

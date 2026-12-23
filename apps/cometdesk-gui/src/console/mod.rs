@@ -134,6 +134,8 @@ pub struct Console {
     video_area: egui::Rect,
     /// Clipboard bridge to the agent on the target; `None` until paired.
     clip: Option<ClipBridge>,
+    /// The pairing secret `clip` runs with.
+    clip_secret: Option<cometdesk_clip::Secret>,
     clip_paused: bool,
     /// Pairing code shown in the target setup dialog while it is open.
     target_setup: Option<String>,
@@ -228,6 +230,7 @@ impl Console {
             hidden_since: None,
             video_area: egui::Rect::NOTHING,
             clip: None,
+            clip_secret: None,
             clip_paused: false,
             target_setup: None,
             setup,
@@ -262,7 +265,7 @@ impl Console {
         let proxy = console.proxy.clone();
         console.rt.spawn_blocking(move || {
             if let Some(secret) = store::clip_secret(&device) {
-                let _ = proxy.send_event(UserEvent::ClipSecret(secret));
+                let _ = proxy.send_event(UserEvent::ClipSecret(device, secret));
             }
         });
         console

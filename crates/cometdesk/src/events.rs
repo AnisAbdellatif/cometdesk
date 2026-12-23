@@ -19,6 +19,7 @@ use crate::api::atx::AtxState;
 use crate::api::hid::HidState;
 use crate::api::streamer::StreamerState;
 use crate::client::{Session, WsStream};
+use crate::error::Error;
 use crate::hid::{Coalescer, HidCommand, MouseButton};
 
 /// HID command queue depth. A live socket drains it immediately; this only caps memory if
@@ -36,6 +37,8 @@ pub enum ConnState {
     Connected,
     /// Lost; reconnecting. Holds the reason.
     Disconnected(String),
+    /// The token expired and the saved login is refused; no reconnect. Holds the reason.
+    LoginRequired(String),
     /// The device ended this session (`kickout`); no reconnect.
     Kicked,
     /// [`EventSession::close`] was called.
@@ -250,6 +253,7 @@ impl Drop for EventSession {
 
 enum Exit {
     Lost(String),
+    LoginRequired(String),
     Kicked,
     Closed,
 }
@@ -293,9 +297,15 @@ async fn supervise(
                 )
                 .await
             }
+            Err(Error::LoginRequired(reason)) => Exit::LoginRequired(reason),
             Err(e) => Exit::Lost(e.to_string()),
         };
         match exit {
+            Exit::LoginRequired(reason) => {
+                tracing::warn!(%reason, "event socket needs a new login");
+                conn_tx.send_replace(ConnState::LoginRequired(reason));
+                return;
+            }
             Exit::Closed => {
                 conn_tx.send_replace(ConnState::Closed);
                 return;

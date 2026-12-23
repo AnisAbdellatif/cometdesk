@@ -38,11 +38,10 @@ pub fn combo(keys: &[&'static str]) -> Vec<HidCommand> {
     press.chain(release).collect()
 }
 
+pub use cometdesk::api::hid::{CHUNK_CHARS, chunks};
+
 /// Text longer than this asks for confirmation before typing.
 pub const CONFIRM_CHARS: usize = 1000;
-/// Characters per `hid/print` request, so progress can be shown and typing cancelled.
-pub const CHUNK_CHARS: usize = 500;
-
 /// Why typing `text` needs a confirmation, if it does.
 pub fn confirm_reason(text: &str) -> Option<String> {
     let lines = text.trim_end_matches('\n').lines().count();
@@ -70,23 +69,6 @@ pub fn untypeable(text: &str) -> usize {
     text.chars()
         .filter(|c| !matches!(c, ' '..='~' | '\n' | '\t'))
         .count()
-}
-
-/// Splits into chunks of at most `max` characters, preferring to break after a newline.
-pub fn chunks(text: &str, max: usize) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut rest = text;
-    while !rest.is_empty() {
-        let end = rest.char_indices().nth(max).map_or(rest.len(), |(i, _)| i);
-        if end == rest.len() {
-            out.push(rest);
-            break;
-        }
-        let cut = rest[..end].rfind('\n').map_or(end, |i| i + 1);
-        out.push(&rest[..cut]);
-        rest = &rest[cut..];
-    }
-    out
 }
 
 /// The app's own shortcuts. Right Cmd is the host key: it is never sent to the target.
@@ -224,18 +206,6 @@ mod tests {
     fn untypeable_counts_non_ascii() {
         assert_eq!(untypeable("plain ASCII\twith tab\n"), 0);
         assert_eq!(untypeable("Grüße"), 2);
-    }
-
-    #[test]
-    fn chunks_break_after_newlines_and_respect_utf8() {
-        assert_eq!(chunks("", 5), Vec::<&str>::new());
-        assert_eq!(chunks("abc", 5), ["abc"]);
-        assert_eq!(chunks("ab\ncdef\ngh", 6), ["ab\n", "cdef\n", "gh"]);
-        assert_eq!(chunks("abcdefgh", 3), ["abc", "def", "gh"]);
-        let s = "äöüäöü";
-        let parts = chunks(s, 4);
-        assert_eq!(parts.concat(), s);
-        assert!(parts.iter().all(|p| p.chars().count() <= 4));
     }
 
     #[test]

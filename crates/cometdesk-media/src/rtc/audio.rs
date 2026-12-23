@@ -118,8 +118,9 @@ async fn pump_audio(
         };
         let input = tokio::select! {
             biased;
-            cand = remote.recv() => {
-                if let Some(c) = cand { rtc.add_remote_candidate(c); }
+            // `Some` only: signaling may end, and a closed channel would win forever.
+            Some(c) = remote.recv() => {
+                rtc.add_remote_candidate(c);
                 continue;
             },
             r = socket.recv_from(&mut buf) => match r {

@@ -11,7 +11,7 @@
 - `files.rs` — Sending files to the target through the agent and rendering transfer progress.
 - `clip.rs` — Clipboard bridge lifecycle, pairing management and the Clipboard card in the Target tab.
 - `target.rs` — Target OS selection, agent telemetry adoption and target installer commands.
-- `target_setup.rs` — Target agent pairing and installation modal dialog.
+- `target_setup.rs` — Target agent installation modal dialog; pairs with the current code, or a new one if there is none.
 - `session.rs` — Session teardown, ATX power actions and agent RPC requests.
 - `menus/mod.rs` — Module index for dropdown menu helpers and drawer menu cards.
 - `menus/widgets.rs` — Shared popup menu frame, separator and button item widgets.
@@ -20,12 +20,12 @@
 - `menus/session_menu.rs` — OS session actions card (lock, sleep, log off, restart, shut down) and target notifications.
 - `menus/display_menu.rs` — Per-display resolution picker, EDID matching and primary display toggle.
 - `ui/mod.rs` — Per-frame egui entry point (`Console::ui`) and toolbar visibility check.
-- `ui/status.rs` — Connection, stream, signal and HID status line computation.
+- `ui/status.rs` — Connection, stream, signal and HID status line, and the reason a connection is down.
 - `ui/toolbar.rs` — Top toolbar: device badge, status pill, Keys/Paste/Capture/Power menus and viewer controls.
 - `ui/panels.rs` — Target and Settings tab bodies inside the right-hand drawer.
 - `ui/overlays.rs` — Video canvas overlays: signal messages, region selection, fullscreen status, stats, typing and toasts.
 - `ui/drawer.rs` — Right-hand side drawer container and Target / Video / Settings tab switcher.
-- `ui/dialogs.rs` — Confirmation modal dialogs for typing, ATX power, OS session actions, bridge setup and video changes.
+- `ui/dialogs.rs` — Confirmation modal dialogs for typing, ATX power, OS session actions, bridge setup, image deletion and video changes.
 - `palette/mod.rs` — Action search palette types (`Cmd`, `CmdGroup`) and metadata.
 - `palette/commands.rs` — Available palette commands and execution dispatch.
 - `palette/view.rs` — Modal UI for the action search palette (`Console::palette_ui`).

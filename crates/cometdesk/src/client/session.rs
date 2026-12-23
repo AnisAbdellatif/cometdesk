@@ -25,7 +25,7 @@ impl Session {
                 conn,
                 token: RwLock::new(token),
                 relogin,
-                relogin_lock: tokio::sync::Mutex::new(()),
+                relogin_failed: tokio::sync::Mutex::new(None),
             }),
         }
     }
@@ -50,32 +50,44 @@ impl Session {
         self.inner.token.read().unwrap().clone()
     }
 
-    /// Logs in again after the token was rejected. Concurrent callers share one re-login.
+    /// Logs in again after the token was rejected. Concurrent callers share one re-login. A
+    /// refusal is final: repeating it would trip the device's login lockout, or pile up
+    /// approval requests.
     async fn relogin(&self, rejected: &str) -> Result<()> {
         let Some(creds) = &self.inner.relogin else {
-            return Err(Error::Unauthorized);
+            return Err(Error::LoginRequired(
+                "the session ended and its one-time code cannot be reused".into(),
+            ));
         };
-        let _guard = self.inner.relogin_lock.lock().await;
+        let mut failed = self.inner.relogin_failed.lock().await;
         if self.token() != rejected {
             return Ok(()); // someone else already refreshed it
         }
-        tracing::info!("session expired, logging in again");
-        match self.inner.conn.login(creds).await? {
-            LoginState::Done(fresh) => {
-                *self.inner.token.write().unwrap() = fresh.token();
-                Ok(())
-            }
-            LoginState::AwaitingApproval(_) => Err(Error::Unauthorized),
+        if let Some(reason) = &*failed {
+            return Err(Error::LoginRequired(reason.clone()));
         }
+        tracing::info!("session expired, logging in again");
+        let reason = match self.inner.conn.login(creds).await {
+            Ok(LoginState::Done(fresh)) => {
+                *self.inner.token.write().unwrap() = fresh.token();
+                return Ok(());
+            }
+            Ok(LoginState::AwaitingApproval(_)) => "the device asks to approve the login".into(),
+            Err(e @ (Error::Forbidden | Error::TotpRequired)) => e.to_string(),
+            Err(e) => return Err(e),
+        };
+        Err(Error::LoginRequired(failed.insert(reason).clone()))
     }
 
     /// `POST /api/<path>?<query>` with a streamed body and no overall timeout beyond a day.
     /// Not retried: a stream can't be replayed, so a rejected token fails the call.
+    /// `len` is the body's size: kvmd needs `Content-Length`, a stream alone goes out chunked.
     pub(crate) async fn post_stream<T: DeserializeOwned>(
         &self,
         path: &str,
         query: &[(&str, &str)],
         body: reqwest::Body,
+        len: u64,
     ) -> Result<T> {
         let resp = self
             .inner
@@ -86,6 +98,7 @@ impl Session {
             .timeout(Duration::from_secs(24 * 3600))
             .header("Cookie", format!("auth_token={}", self.token()))
             .header("Content-Type", "application/octet-stream")
+            .header("Content-Length", len)
             .body(body)
             .send()
             .await
@@ -146,7 +159,7 @@ impl Session {
             }
             let resp = req.send().await.map_err(|e| self.inner.conn.transport(e))?;
             let (status, bytes) = read(resp).await?;
-            if status == 401 && attempt == 0 && self.inner.relogin.is_some() {
+            if status == 401 && attempt == 0 {
                 self.relogin(&token).await?;
                 continue;
             }
@@ -197,7 +210,7 @@ impl Session {
             let token = self.token();
             match self.ws_connect_once(path_and_query, &token, protocol).await {
                 Err(Error::WebSocket(tungstenite::Error::Http(resp)))
-                    if resp.status() == 401 && attempt == 0 && self.inner.relogin.is_some() =>
+                    if resp.status() == 401 && attempt == 0 =>
                 {
                     self.relogin(&token).await?;
                 }

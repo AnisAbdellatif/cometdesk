@@ -1,0 +1,1 @@
+- `tests.rs` — Unit tests of `../receive.rs`: file names, staging, batch limits, cancelling, permissions.

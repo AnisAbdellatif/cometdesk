@@ -55,7 +55,7 @@ pub(super) struct DirRequest {
 pub(super) struct Memory {
     /// The target's uptime in its last report.
     pub(super) uptime: Option<u64>,
-    /// The agent (version, protocol) an update was already sent to.
+    /// The agent (version, protocol) an update was already sent to, or is on its way to.
     pub(super) update_tried: Option<(String, u16)>,
 }
 

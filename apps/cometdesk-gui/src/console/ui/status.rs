@@ -16,6 +16,7 @@ impl Console {
             ConnState::Disconnected(_) | ConnState::Connecting => {
                 return ("Reconnecting…".into(), amber);
             }
+            ConnState::LoginRequired(_) => return ("Log in again".into(), red),
             ConnState::Closed => return ("Closed".into(), red),
         }
         if self.stream.is_none() {
@@ -29,5 +30,14 @@ impl Console {
             return ("Keyboard/mouse offline".into(), amber);
         }
         ("Connected".into(), theme::OK)
+    }
+
+    /// Why the connection is down, if the device or the network said so.
+    pub(super) fn status_reason(&self) -> Option<String> {
+        match &*self.conn.borrow() {
+            ConnState::Disconnected(r) => Some(r.clone()),
+            ConnState::LoginRequired(r) => Some(format!("{r}. Disconnect and connect again.")),
+            _ => None,
+        }
     }
 }

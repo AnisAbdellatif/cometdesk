@@ -133,7 +133,11 @@ impl Console {
     /// Focus lost or capture paused: nothing may stay pressed on the target.
     pub fn release_all(&mut self) {
         self.mods = HostModifiers::default();
-        self.mapper.focus_lost(&mut self.cmds);
+        if self.is_typing() {
+            self.mapper.release_held(&mut self.cmds);
+        } else {
+            self.mapper.focus_lost(&mut self.cmds);
+        }
         self.flush();
     }
 

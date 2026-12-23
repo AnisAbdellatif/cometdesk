@@ -1,4 +1,5 @@
-//! Confirmation modal dialogs for typing, ATX power, OS session actions, bridge setup and device video changes.
+//! Confirmation modal dialogs for typing, ATX power, OS session actions, bridge setup, image
+//! deletion and device video changes.
 //! Entry point: `Console::dialogs`.
 
 use cometdesk_clip::PowerAction as SessionAction;
@@ -38,6 +39,12 @@ impl Console {
                 "Installs the clipboard bridge on the Comet through its web terminal and \
                  enables its USB network link to the target. If that link has to be (re)created, \
                  the target's keyboard and mouse disconnect for a moment. Takes about 20 seconds."
+                    .into(),
+            ),
+            Confirm::DeleteImage(name) => (
+                format!("Delete {name}?"),
+                "The image is deleted from the device's storage, for every viewer. This cannot \
+                 be undone."
                     .into(),
             ),
             Confirm::Video(c) => match c {
@@ -127,6 +134,7 @@ impl Console {
                 Some(Confirm::BridgeSetup(_)) => self.setup.run(),
                 Some(Confirm::Video(c)) => self.apply_video(c),
                 Some(Confirm::Session(a)) => self.session_action(a),
+                Some(Confirm::DeleteImage(image)) => self.media.remove(image),
                 Some(c) => self.atx(c),
                 None => {}
             },

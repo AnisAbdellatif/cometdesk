@@ -1,7 +1,7 @@
 //! Where the pairing secret lives, and the host name sent in `Hello`.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use cometdesk_clip::Secret;
 
@@ -37,6 +37,11 @@ pub fn staging_dir() -> PathBuf {
 
 pub fn save_secret(secret: &Secret) -> io::Result<PathBuf> {
     let path = secret_path()?;
+    save_secret_at(&path, secret)?;
+    Ok(path)
+}
+
+fn save_secret_at(path: &Path, secret: &Secret) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         cometdesk_clip::create_restricted_dir_all(parent)?;
     }
@@ -50,33 +55,36 @@ pub fn save_secret(secret: &Secret) -> io::Result<PathBuf> {
     use io::Write;
     use zeroize::Zeroize;
     let mut code = secret.to_code();
-    let mut file = opts.open(&path)?;
+    let mut file = opts.open(path)?;
     let res = file.write_all(code.as_bytes());
     code.zeroize();
     res?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
     }
-    Ok(path)
+    Ok(())
 }
 
 pub fn load_secret() -> io::Result<Option<Secret>> {
-    let path = secret_path()?;
+    load_secret_at(&secret_path()?)
+}
+
+fn load_secret_at(path: &Path) -> io::Result<Option<Secret>> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = std::fs::metadata(&path) {
+        if let Ok(meta) = std::fs::metadata(path) {
             let mut perms = meta.permissions();
             if perms.mode() & 0o077 != 0 {
                 perms.set_mode(0o600);
-                let _ = std::fs::set_permissions(&path, perms);
+                let _ = std::fs::set_permissions(path, perms);
             }
         }
     }
     use zeroize::Zeroize;
-    match std::fs::read_to_string(&path) {
+    match std::fs::read_to_string(path) {
         Ok(mut s) => {
             let secret = Secret::from_code(s.trim());
             s.zeroize();
@@ -136,48 +144,40 @@ pub fn host_name() -> String {
         .unwrap_or_else(|| "target".into())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
-    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn secret_round_trip_and_permissions() {
-        let dir = std::env::temp_dir().join(format!("cometdesk-cfg-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let root = std::env::temp_dir().join(format!("cometdesk-cfg-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("cometdesk-agent");
+        let path = dir.join("pairing");
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let loosen = || {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        };
+        assert!(load_secret_at(&path).unwrap().is_none());
 
-        #[cfg(unix)]
-        {
-            let secret = Secret::generate();
-            use std::os::unix::fs::PermissionsExt;
-            let secret_file = dir.join("pairing");
-            cometdesk_clip::create_restricted_dir_all(&dir).unwrap();
-            let mut opts = std::fs::OpenOptions::new();
-            opts.write(true).create(true).truncate(true);
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                opts.mode(0o600);
-            }
-            use std::io::Write;
-            use zeroize::Zeroize;
-            let mut code = secret.to_code();
-            opts.open(&secret_file)
-                .unwrap()
-                .write_all(code.as_bytes())
-                .unwrap();
-            code.zeroize();
-            let meta = std::fs::metadata(&secret_file).unwrap();
-            assert_eq!(meta.permissions().mode() & 0o777, 0o600);
-            let dir_meta = std::fs::metadata(&dir).unwrap();
-            assert_eq!(dir_meta.permissions().mode() & 0o777, 0o700);
+        let secret = Secret::generate();
+        save_secret_at(&path, &secret).unwrap();
+        assert_eq!((mode(&path), mode(&dir)), (0o600, 0o700));
+        assert!(load_secret_at(&path).unwrap() == Some(secret));
 
-            let mut loaded = std::fs::read_to_string(&secret_file).unwrap();
-            let loaded_secret = Secret::from_code(loaded.trim()).unwrap();
-            loaded.zeroize();
-            assert_eq!(loaded_secret, secret);
-        }
+        // Pairing again replaces the secret and closes a file others could read.
+        loosen();
+        let second = Secret::generate();
+        save_secret_at(&path, &second).unwrap();
+        assert_eq!(mode(&path), 0o600);
+        loosen();
+        assert!(load_secret_at(&path).unwrap() == Some(second));
+        assert_eq!(mode(&path), 0o600);
 
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::write(&path, "").unwrap();
+        assert!(load_secret_at(&path).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

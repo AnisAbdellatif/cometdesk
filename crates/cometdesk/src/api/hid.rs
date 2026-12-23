@@ -70,6 +70,27 @@ struct KeymapsResult {
     keymaps: Keymaps,
 }
 
+/// Characters per `hid/print` request: the device replies only once everything is typed, so
+/// a long text in one request would run into the HTTP timeout.
+pub const CHUNK_CHARS: usize = 500;
+
+/// Splits into chunks of at most `max` characters, preferring to break after a newline.
+pub fn chunks(text: &str, max: usize) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let end = rest.char_indices().nth(max).map_or(rest.len(), |(i, _)| i);
+        if end == rest.len() {
+            out.push(rest);
+            break;
+        }
+        let cut = rest[..end].rfind('\n').map_or(end, |i| i + 1);
+        out.push(&rest[..cut]);
+        rest = &rest[cut..];
+    }
+    out
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct PrintOptions<'a> {
     /// Target keyboard layout (from [`Session::hid_keymaps`]); the device default if `None`.
@@ -116,6 +137,18 @@ mod tests {
         assert_eq!(s.mouse.outputs.active, "usb");
         assert!(s.mouse.outputs.available.iter().any(|o| o == "usb_rel"));
         assert!(s.keyboard.leds.num);
+    }
+
+    #[test]
+    fn chunks_break_after_newlines_and_respect_utf8() {
+        assert_eq!(chunks("", 5), Vec::<&str>::new());
+        assert_eq!(chunks("abc", 5), ["abc"]);
+        assert_eq!(chunks("ab\ncdef\ngh", 6), ["ab\n", "cdef\n", "gh"]);
+        assert_eq!(chunks("abcdefgh", 3), ["abc", "def", "gh"]);
+        let s = "äöüäöü";
+        let parts = chunks(s, 4);
+        assert_eq!(parts.concat(), s);
+        assert!(parts.iter().all(|p| p.chars().count() <= 4));
     }
 
     #[test]

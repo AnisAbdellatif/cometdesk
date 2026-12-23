@@ -1,7 +1,7 @@
 # `crates/cometdesk-cli/src/commands/`
 
 - `mod.rs` — module declarations and `pub use` re-exports for all one-shot CLI commands.
-- `util.rs` — shared `with_streamer` keep-alive helper and interactive `confirm` prompt.
+- `util.rs` — shared `with_streamer` keep-alive and `wait_connected` helpers, and interactive `confirm` prompt.
 - `info.rs` — `info` device summary and `snapshot` JPEG capture commands.
 - `atx.rs` — `power` and `click` ATX power/button commands (`require_atx`).
 - `video.rs` — `video_mode`, `venc_mode`, `latency_mode`, `codec`, `orientation`, and `quality` commands.

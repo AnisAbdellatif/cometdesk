@@ -9,7 +9,7 @@ use cometdesk::Session;
 use cometdesk::client::WsStream;
 use cometdesk::events::HidSender;
 use cometdesk_clip::{Endpoint, Error, Event, FileReceiver, Hello, Role, Secret};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior, interval};
 use tokio_tungstenite::tungstenite::Message;
@@ -22,6 +22,8 @@ use super::types::{
     AckRequest, AckResult, ActiveFile, Batch, CaptureRequest, CaptureResult, DirRequest,
     FileRequest, InsertRequest, InsertResult, ListResult, Memory, Note,
 };
+use super::update::update_unsent;
+use super::writer;
 
 const POLL: Duration = Duration::from_millis(300);
 const PING: Duration = Duration::from_secs(15);
@@ -66,6 +68,10 @@ impl<'a, S: Fn(BridgeState), W: Fn() + Send + Sync> Run<'a, S, W> {
         set: &'a S,
         wake: &'a W,
     ) -> Self {
+        // The clipboard hands back canonical paths (macOS: /var is a link to /private/var), and
+        // staged files must read back as the ones we put there or they are sent back.
+        let temp = std::env::temp_dir();
+        let temp = temp.canonicalize().unwrap_or(temp);
         Self {
             ep,
             notes,
@@ -79,7 +85,7 @@ impl<'a, S: Fn(BridgeState), W: Fn() + Send + Sync> Run<'a, S, W> {
             active: None,
             batches: HashMap::new(),
             next_batch: 0,
-            receiver: FileReceiver::new(std::env::temp_dir().join("cometdesk-clip")),
+            receiver: FileReceiver::new(temp.join("cometdesk-clip")),
             last_wake: Instant::now(),
             acked: HashMap::new(),
             listed: HashMap::new(),
@@ -138,6 +144,22 @@ impl<'a, S: Fn(BridgeState), W: Fn() + Send + Sync> Run<'a, S, W> {
         self.expire_inserts();
         self.poll_clipboard(up, settings).await;
     }
+
+    /// The connection is gone, for whatever reason.
+    fn on_end(&mut self, drained: bool) {
+        if update_unsent(&self.queue, self.active.as_ref(), drained) {
+            self.memory.update_tried = None;
+        }
+        // What was on its way is lost: copying it again must send it.
+        self.local.forget();
+        // A fetch without its ack was never announced as downloading, and fails on its own.
+        if !self.downloading.is_empty() || self.fetches as usize > self.fetch_acks.len() {
+            let _ = self
+                .notes
+                .send(Note::Info("Download failed: connection lost".into()));
+            (self.wake)();
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -157,12 +179,13 @@ pub(super) async fn run(
     set: &impl Fn(BridgeState),
     wake: &(impl Fn() + Send + Sync),
 ) -> End {
-    let (mut sink, mut stream) = ws.split();
+    let (sink, mut stream) = ws.split();
     let hello = Hello::local(env!("CARGO_PKG_VERSION"), host_name());
     let ep = match Endpoint::new(Role::Client, secret, hello) {
         Ok(ep) => ep,
         Err(e) => return End::Lost(e.to_string(), false),
     };
+    let (tx, mut writer) = writer::spawn(sink);
     set(BridgeState::WaitingForAgent);
     let connected_at = Instant::now();
     let mut agent_paired_since: Option<Instant> = None;
@@ -174,85 +197,92 @@ pub(super) async fn run(
     for t in [&mut poll, &mut ping, &mut status] {
         t.set_missed_tick_behavior(MissedTickBehavior::Delay);
     }
-    loop {
-        if state.ep.has_outgoing()
-            && let Err(e) = sink
-                .send(Message::Binary(state.ep.take_outgoing().into()))
-                .await
-        {
-            return End::Lost(e.to_string(), state.ep.is_ready());
-        }
-        let up = state.ep.is_ready();
-        state.start_queued_files(up);
-        tokio::select! {
-            // One piece at a time, so pings, the clipboard and replies keep flowing.
-            _ = tokio::task::yield_now(), if state.active.as_ref().is_some_and(|a| a.finished_at.is_none()) => {
-                state.pump_active_file();
-            }
-            msg = stream.next() => {
-                let data = match msg {
-                    Some(Ok(Message::Binary(b))) => {
-                        last_rx = Instant::now();
-                        b
-                    }
-                    Some(Ok(Message::Close(_))) | None => {
-                        return End::Lost("relay closed the session".into(), up)
-                    }
-                    Some(Ok(_)) => continue,
-                    Some(Err(e)) => return End::Lost(e.to_string(), up),
-                };
-                let events = match state.ep.receive(&data) {
-                    Ok(ev) => ev,
-                    Err(Error::Handshake) => return End::Mismatch,
-                    Err(Error::Version(v)) => return End::AgentOutdated(v),
-                    Err(e) => return End::Lost(e.to_string(), up),
-                };
-                for ev in events {
-                    if let Some(end) = state.handle_event(ev, settings).await {
-                        return end;
-                    }
+    // Every `return` in here ends the session; what follows runs for all of them.
+    let end: End = async {
+        loop {
+            let up = state.ep.is_ready();
+            state.start_queued_files(up);
+            tokio::select! {
+                permit = tx.reserve(), if state.ep.has_outgoing() => match permit {
+                    Ok(permit) => permit.send(state.ep.take_outgoing()),
+                    Err(_) => return End::Lost(writer.error().await, up),
+                },
+                // One piece at a time, and only once the last one left, so pings, the clipboard
+                // and replies keep flowing and a file is not read into memory.
+                _ = tokio::task::yield_now(), if !state.ep.has_outgoing()
+                    && state.active.as_ref().is_some_and(|a| a.finished_at.is_none()) => {
+                    state.pump_active_file();
                 }
-            }
-            Some(req) = inserts.recv() => state.on_insert_request(up, req),
-            Some(req) = captures.recv() => state.on_capture_request(up, req),
-            Some(req) = files.recv() => state.on_file_request(up, req),
-            Some(req) = dirs.recv() => state.on_dir_request(up, req),
-            Some(req) = acks.recv() => state.on_ack_request(up, req),
-            _ = poll.tick() => state.on_poll_tick(up, settings).await,
-            _ = tokio::time::sleep_until(last_rx + SILENCE_TIMEOUT), if up => {
-                return End::Lost("agent stopped answering".into(), true);
-            }
-            _ = ping.tick(), if up => {
-                if let Err(e) = state.ep.ping() {
-                    return End::Lost(e.to_string(), true);
-                }
-            }
-            _ = status.tick(), if !up => {
-                match session.bridge_status().await {
-                    Ok(Some(st)) if st.agent.connected && st.agent.paired => {
-                        let since = *agent_paired_since.get_or_insert_with(Instant::now);
-                        if since.elapsed() > HANDSHAKE_TIMEOUT && connected_at.elapsed() > HANDSHAKE_TIMEOUT {
-                            return End::Lost("agent connected but not answering".into(), false);
+                msg = stream.next() => {
+                    let data = match msg {
+                        Some(Ok(Message::Binary(b))) => {
+                            last_rx = Instant::now();
+                            b
+                        }
+                        Some(Ok(Message::Close(_))) | None => {
+                            return End::Lost("relay closed the session".into(), up)
+                        }
+                        Some(Ok(_)) => continue,
+                        Some(Err(e)) => return End::Lost(e.to_string(), up),
+                    };
+                    let events = match state.ep.receive(&data) {
+                        Ok(ev) => ev,
+                        Err(Error::Handshake) => return End::Mismatch,
+                        Err(Error::Version(v)) => return End::AgentOutdated(v),
+                        Err(e) => return End::Lost(e.to_string(), up),
+                    };
+                    for ev in events {
+                        if let Some(end) = state.handle_event(ev, settings).await {
+                            return end;
                         }
                     }
-                    Ok(Some(_)) => {
-                        agent_paired_since = None;
-                        set(BridgeState::WaitingForAgent);
+                }
+                Some(req) = inserts.recv() => state.on_insert_request(up, req),
+                Some(req) = captures.recv() => state.on_capture_request(up, req),
+                Some(req) = files.recv() => state.on_file_request(up, req),
+                Some(req) = dirs.recv() => state.on_dir_request(up, req),
+                Some(req) = acks.recv() => state.on_ack_request(up, req),
+                _ = poll.tick() => state.on_poll_tick(up, settings).await,
+                _ = tokio::time::sleep_until(last_rx + SILENCE_TIMEOUT), if up => {
+                    return End::Lost("agent stopped answering".into(), true);
+                }
+                _ = ping.tick(), if up => {
+                    if let Err(e) = state.ep.ping() {
+                        return End::Lost(e.to_string(), true);
                     }
-                    Ok(None) => return End::NotInstalled,
-                    Err(_) => {}
                 }
-            }
-            r = settings.changed() => {
-                if r.is_err() {
-                    return End::Lost("closed".into(), up);
+                _ = status.tick(), if !up => {
+                    match session.bridge_status().await {
+                        Ok(Some(st)) if st.agent.connected && st.agent.paired => {
+                            let since = *agent_paired_since.get_or_insert_with(Instant::now);
+                            if since.elapsed() > HANDSHAKE_TIMEOUT && connected_at.elapsed() > HANDSHAKE_TIMEOUT {
+                                return End::Lost("agent connected but not answering".into(), false);
+                            }
+                        }
+                        Ok(Some(_)) => {
+                            agent_paired_since = None;
+                            set(BridgeState::WaitingForAgent);
+                        }
+                        Ok(None) => return End::NotInstalled,
+                        Err(_) => {}
+                    }
                 }
-                if up && let Err(e) = state.ep.set_policy(settings.borrow().policy()) {
-                    return End::Lost(e.to_string(), true);
+                r = settings.changed() => {
+                    if r.is_err() {
+                        return End::Lost("closed".into(), up);
+                    }
+                    if up && let Err(e) = state.ep.set_policy(settings.borrow().policy()) {
+                        return End::Lost(e.to_string(), true);
+                    }
                 }
             }
         }
     }
+    .await;
+    let drained = !state.ep.has_outgoing() && tx.capacity() > 0;
+    state.on_end(drained);
+    writer.finish(tx, state.ep.take_outgoing()).await;
+    end
 }
 
 fn host_name() -> String {

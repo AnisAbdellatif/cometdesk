@@ -1,6 +1,7 @@
 //! Clipboard paste delivery via the target agent or key-by-key HID typing.
 //! Entry points: `Console::request_type_clipboard`, `Console::deliver_text`, `Console::start_typing`.
 
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -56,17 +57,26 @@ impl Console {
         self.clip.as_ref().is_some_and(ClipBridge::can_insert)
     }
 
+    /// Whether text is being typed on the target right now.
+    pub(super) fn is_typing(&self) -> bool {
+        self.typing.as_ref().is_some_and(|t| !t.task.is_finished())
+    }
+
     /// Types `text` key by key. With a layout table for the target (`cometdesk::layout`) we send
     /// the keys ourselves, AltGr as Right Alt alone (Option on macOS); otherwise the device
     /// types it (`hid/print`), whose AltGr Linux and macOS misread.
     pub(super) fn start_typing(&mut self, text: String) {
-        if let Some(t) = self.typing.take() {
+        if let Some(t) = self.typing.take()
+            && !t.task.is_finished()
+        {
             t.task.abort();
+            self.hid.release_all(); // it may have stopped mid-character
         }
         let total = text.chars().count();
         let done = Arc::new(AtomicUsize::new(0));
         let (proxy, progress) = (self.proxy.clone(), done.clone());
-        let task = if let Some(layout) = self.typing_layout() {
+        type Work = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
+        let work: Work = if let Some(layout) = self.typing_layout() {
             let missing = layout.missing(&text);
             if !missing.is_empty() {
                 let shown: String = missing.iter().take(10).collect();
@@ -77,7 +87,7 @@ impl Console {
                 ));
             }
             let (hid, mut conn) = (self.hid.clone(), self.conn.clone());
-            self.rt.spawn(async move {
+            Box::pin(async move {
                 for (i, ch) in text.chars().enumerate() {
                     let keys = layout.keys(ch).unwrap_or_default();
                     hid.send_paced(&mut conn, keys, KEY_GAP)
@@ -97,7 +107,7 @@ impl Console {
                 .map(str::to_owned)
                 .collect();
             let (session, keymap) = (self.session.clone(), self.keymap());
-            self.rt.spawn(async move {
+            Box::pin(async move {
                 for chunk in chunks {
                     let opts = PrintOptions {
                         keymap: keymap.as_deref(),
@@ -113,7 +123,18 @@ impl Console {
                 Ok(())
             })
         };
-        self.typing = Some(Typing { total, done, task });
+        let (tx, result) = tokio::sync::oneshot::channel();
+        let proxy = self.proxy.clone();
+        let task = self.rt.spawn(async move {
+            let _ = tx.send(work.await);
+            let _ = proxy.send_event(UserEvent::Refresh);
+        });
+        self.typing = Some(Typing {
+            total,
+            done,
+            task,
+            result,
+        });
     }
 
     /// Our layout table for typing on this target, if we have one. Firmware screens read

@@ -38,13 +38,20 @@ impl Console {
                 .map(|f| f.path().to_owned())
                 .collect()
         });
-        let mut dropped = dropped;
-        dropped.append(&mut self.picked_files.lock().unwrap());
         if !dropped.is_empty() {
             if self.inserts_via_agent() {
                 self.send_files(dropped);
             } else if self.caps.supports(Feature::Msd) {
                 self.media.dropped(dropped);
+            }
+        }
+        let picked = std::mem::take(&mut *self.picked_files.lock().unwrap());
+        if !picked.is_empty() {
+            // Never to virtual media, unlike dropped files: they were picked for the agent.
+            if self.inserts_via_agent() {
+                self.send_files(picked);
+            } else {
+                self.notify("The agent is not connected: files not sent".into());
             }
         }
         if let Some(notes) = self.clip.as_ref().map(ClipBridge::take_notes) {

@@ -8,7 +8,8 @@ use winit::window::Fullscreen;
 
 use super::App;
 use crate::actions::Shortcut;
-use crate::console::ConsoleAction;
+use crate::console::{Console, ConsoleAction};
+use crate::store::SavedDevice;
 
 impl App {
     fn pixels_per_point(&self) -> f32 {
@@ -46,6 +47,13 @@ impl App {
         self.egui_ctx
             .layer_id_at(pos)
             .is_some_and(|layer| layer.order != egui::Order::Background)
+    }
+
+    /// The open console, if it is for `device`.
+    pub(super) fn console_of(&mut self, device: &SavedDevice) -> Option<&mut Console> {
+        self.console
+            .as_mut()
+            .filter(|c| c.device.host == device.host && c.device.user == device.user)
     }
 
     pub(super) fn set_title(&self) {
@@ -155,6 +163,10 @@ impl App {
         match action {
             ConsoleAction::None => {}
             ConsoleAction::Disconnect => {
+                // Also cancels a connect in progress (control socket).
+                self.connect_attempt += 1;
+                self.connecting = None;
+                self.devices.looking_up = None;
                 if let Some(c) = self.console.take() {
                     c.disconnect();
                 }

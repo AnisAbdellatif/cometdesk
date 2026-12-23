@@ -148,7 +148,10 @@ fn login(state: &State, req: &Request) -> Reply {
     } else {
         PASSWORD.into()
     };
-    if field(&req.body, "user") != USER || field(&req.body, "passwd") != want {
+    if field(&req.body, "user") != USER
+        || field(&req.body, "passwd") != want
+        || state.password_changed.load(Ordering::SeqCst)
+    {
         Reply::error(403, "ForbiddenError")
     } else if state.config.two_step {
         Reply::ok(r#"{"two_step_required":true,"two_step_token":"tst","expires_in":30}"#)

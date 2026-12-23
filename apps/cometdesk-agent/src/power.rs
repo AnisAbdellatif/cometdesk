@@ -6,6 +6,10 @@ use std::process::Command;
 use cometdesk_clip::PowerAction;
 
 pub fn run(action: PowerAction) -> Result<(), String> {
+    #[cfg(windows)]
+    if action == PowerAction::Sleep {
+        return sleep();
+    }
     let (program, args) = command(action);
     let mut cmd = Command::new(program);
     cmd.args(args);
@@ -27,11 +31,29 @@ pub fn run(action: PowerAction) -> Result<(), String> {
     Err(format!("{program} failed ({}): {}", out.status, why.trim()))
 }
 
+/// Called directly: `rundll32` passes no real arguments, so the machine may hibernate instead.
+#[cfg(windows)]
+fn sleep() -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    // The call returns only after the machine has woken up; the GUI must get its answer before.
+    std::thread::spawn(move || {
+        let ok = unsafe { windows_sys::Win32::System::Power::SetSuspendState(false, false, false) };
+        let _ = tx.send(if ok {
+            Ok(())
+        } else {
+            Err(format!("cannot sleep: {}", std::io::Error::last_os_error()))
+        });
+    });
+    // A refusal comes at once; no answer means the machine is going to sleep.
+    rx.recv_timeout(std::time::Duration::from_millis(300))
+        .unwrap_or(Ok(()))
+}
+
 #[cfg(windows)]
 fn command(action: PowerAction) -> (&'static str, &'static [&'static str]) {
     match action {
         PowerAction::Lock => ("rundll32.exe", &["user32.dll,LockWorkStation"]),
-        PowerAction::Sleep => ("rundll32.exe", &["powrprof.dll,SetSuspendState", "0,1,0"]),
+        PowerAction::Sleep => unreachable!("handled by sleep()"),
         PowerAction::Logoff => ("shutdown.exe", &["/l"]),
         PowerAction::Restart => ("shutdown.exe", &["/r", "/t", "0"]),
         PowerAction::Shutdown => ("shutdown.exe", &["/s", "/t", "0"]),

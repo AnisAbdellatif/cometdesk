@@ -127,9 +127,26 @@ async fn totp_sessions_do_not_relogin() {
     mock.expire_token();
     assert!(matches!(
         session.atx_state().await,
-        Err(Error::Unauthorized)
+        Err(Error::LoginRequired(_))
     ));
     assert_eq!(mock.logins(), 1);
+}
+
+#[tokio::test]
+async fn refused_relogin_is_not_repeated() {
+    let mock = MockDevice::start(Config::default()).await;
+    let session = Session::login(&mock.host(), &creds(), pins())
+        .await
+        .unwrap();
+    mock.change_password();
+    mock.expire_token();
+    for _ in 0..3 {
+        assert!(matches!(
+            session.atx_state().await,
+            Err(Error::LoginRequired(_))
+        ));
+    }
+    assert_eq!(mock.logins(), 2, "one initial + one refused re-login");
 }
 
 #[tokio::test]

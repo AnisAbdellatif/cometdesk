@@ -60,7 +60,7 @@ pub struct DevicesUi {
     /// Password from `.env`/environment, used for the env device when the keychain has none.
     pub(super) env_password: Option<(String, String, String)>,
     /// A keychain password read is in flight for this device (connect is waiting on it).
-    pub(super) looking_up: Option<SavedDevice>,
+    pub looking_up: Option<SavedDevice>,
     pub(super) logo: Option<egui::TextureHandle>,
     /// Reachability of each saved host: when it was probed, and the answer (`None` while
     /// the probe runs).
@@ -173,11 +173,35 @@ impl DevicesUi {
     }
 
     pub(super) fn connect(&mut self, device: SavedDevice) {
+        self.connect_edited(device, None, None, false);
+    }
+
+    /// Connects after the device form: first moves the credentials saved for `old` (the device
+    /// before its address or user changed) and saves the `typed` password if `remember`. One
+    /// task, so that the typed password wins and the session finds the moved pairing.
+    pub(super) fn connect_edited(
+        &mut self,
+        device: SavedDevice,
+        old: Option<SavedDevice>,
+        typed: Option<String>,
+        remember: bool,
+    ) {
         self.error = None;
         self.looking_up = Some(device.clone());
         let proxy = self.proxy.clone();
         self.rt.spawn_blocking(move || {
-            let password = store::password(&device);
+            if let Some(old) = old
+                && let Err(e) = store::move_credentials(&old, &device)
+            {
+                tracing::warn!(%e, "could not move the saved password and pairing");
+            }
+            if let Some(password) = &typed
+                && remember
+                && let Err(e) = store::set_password(&device, password)
+            {
+                tracing::warn!(%e, "could not save the password in the keychain");
+            }
+            let password = typed.or_else(|| store::password(&device));
             let _ = proxy.send_event(UserEvent::Password(device, password));
         });
     }

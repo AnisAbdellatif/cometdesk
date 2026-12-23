@@ -3,25 +3,37 @@
 
 use super::Console;
 use super::target::{agent_name, install_command};
+use crate::app::UserEvent;
 use crate::clipsync::{BridgeState, ClipBridge};
 use crate::store::{self, TargetOs};
 use crate::theme;
 
 impl Console {
-    /// New pairing code (replacing any old pairing) and the dialog that installs the agent
-    /// on the target with it.
+    /// Opens the dialog that installs the agent on the target with the current pairing code,
+    /// or a new one if there is none: a new code would cut off an agent that already works.
     pub(super) fn start_target_setup(&mut self) {
-        let secret = cometdesk_clip::Secret::generate();
-        // The keychain write can block on a macOS ACL prompt: store the new code off the UI
-        // thread. The bridge uses the in-memory copy, so it starts regardless.
-        let (device, stored) = (self.device.clone(), secret.clone());
+        if self.setup.health().is_none() {
+            self.setup.check();
+        }
+        if let Some(secret) = self.clip_secret.clone() {
+            return self.open_target_setup(secret);
+        }
+        // Not loaded yet, or its prompt was refused: ask the keychain, off the UI thread
+        // because it can block on a prompt.
+        let (device, proxy) = (self.device.clone(), self.proxy.clone());
         self.rt.spawn_blocking(move || {
-            if let Err(e) = store::set_clip_secret(&device, &stored) {
-                tracing::warn!(%e, "could not store the pairing code");
-            }
+            let _ = proxy.send_event(match store::clip_secret_or_new(&device) {
+                Ok(secret) => UserEvent::TargetSetup(device, secret),
+                Err(e) => UserEvent::Notice(format!("Cannot read the pairing code: {e}")),
+            });
         });
-        self.target_setup = Some(secret.to_code());
-        self.start_clip(secret);
+    }
+
+    pub fn open_target_setup(&mut self, secret: cometdesk_clip::Secret) {
+        if self.clip_secret.is_none() {
+            self.start_clip(secret);
+        }
+        self.target_setup = self.clip_secret.as_ref().map(|s| s.to_code());
     }
 
     /// Installs, pairs and starts the agent on the target: one command, typed for the user.
@@ -33,9 +45,11 @@ impl Console {
         let mut chosen = os;
         let command = install_command(os, &code);
         let agent = agent_name(os);
-        let missing_agent = agent.is_some_and(|a| !self.setup.has_agent(a));
+        let missing_agent =
+            agent.is_some_and(|a| self.setup.health().is_some() && !self.setup.has_agent(a));
         let state = self.clip.as_ref().map(ClipBridge::state);
         let connected = matches!(state, Some(BridgeState::Connected(..)));
+        let typing = self.typing.is_some();
         let mut close = false;
         egui::Modal::new(egui::Id::unique("target-setup"))
             .frame(theme::modal_frame())
@@ -128,7 +142,7 @@ impl Console {
                 );
                 ui.horizontal(|ui| {
                     if ui
-                        .button("Run it on the target")
+                        .add_enabled(!typing, egui::Button::new("Run it on the target"))
                         .on_hover_text("Types the command and presses Enter in the focused window")
                         .clicked()
                     {

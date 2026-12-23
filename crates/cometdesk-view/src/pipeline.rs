@@ -67,6 +67,9 @@ impl FramePipeline {
                     }
                 };
 
+                // The decoder reports some errors only through its callback.
+                let failed = Arc::new(AtomicBool::new(false));
+                let sink_failed = failed.clone();
                 let sink_shared = shared.clone();
                 let sink_current = current.clone();
                 let mut decoder = VtDecoder::new(move |result| match result {
@@ -84,7 +87,10 @@ impl FramePipeline {
                             wake();
                         }
                     }
-                    Err(status) => tracing::debug!(status, "frame decode failed"),
+                    Err(status) => {
+                        tracing::debug!(status, "frame decode failed");
+                        sink_failed.store(true, Ordering::Release);
+                    }
                 });
 
                 let mut need_key = false;
@@ -94,6 +100,8 @@ impl FramePipeline {
                         continue;
                     }
                     if need_key && !frame.keyframe {
+                        // Again: the rate limiter may have swallowed the first request.
+                        request_key();
                         continue;
                     }
                     need_key = false;
@@ -106,6 +114,11 @@ impl FramePipeline {
                             need_key = true;
                             request_key();
                         }
+                    }
+                    // Decoding is synchronous, so the callback has already run. Keep decoding:
+                    // keyframes are rare, and artifacts until the next one beat a frozen picture.
+                    if failed.swap(false, Ordering::AcqRel) {
+                        request_key();
                     }
                 }
                 tracing::debug!("decode thread ended");

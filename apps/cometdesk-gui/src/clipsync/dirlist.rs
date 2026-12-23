@@ -56,14 +56,12 @@ impl<S: Fn(BridgeState), W: Fn() + Send + Sync> Run<'_, S, W> {
                 mode,
                 primary,
             } => self.ep.send_set_display(*index, *mode, *primary),
-            Request::Fetch { dir, name } => {
-                self.fetches += 1;
-                self.ep.send_fetch(dir, name)
-            }
+            Request::Fetch { dir, name } => self.ep.send_fetch(dir, name),
         };
         match sent {
             Ok(id) => {
                 if matches!(req.request, Request::Fetch { .. }) {
+                    self.fetches += 1;
                     self.fetch_acks.insert(id);
                 }
                 self.acked.insert(id, (req.reply, Instant::now()));

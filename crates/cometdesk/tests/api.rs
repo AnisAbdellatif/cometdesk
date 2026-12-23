@@ -177,7 +177,7 @@ async fn msd_mount_remove_and_upload_round_trip() {
     assert_eq!(msd.drive.image.as_deref(), Some("image-0.iso"));
     assert!(s.msd_mount("nope.iso", true).await.is_err());
 
-    // Streamed upload goes out chunked; the mock must see every byte.
+    // Streamed upload with a Content-Length (the mock refuses chunked); every byte arrives.
     let path = std::env::temp_dir().join(format!("cometdesk-mock-upload-{}", std::process::id()));
     std::fs::write(&path, vec![7u8; 300_000]).unwrap();
     s.msd_upload(&path, "new.iso", |_, _| {}).await.unwrap();

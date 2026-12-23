@@ -90,7 +90,10 @@ impl Outbox {
             self.waiting = false;
         }
         self.queue.retain(|j| j.purpose != Purpose::Clipboard);
-        self.done.clear();
+        // Already received by the GUI, but their batch will never be announced as ready.
+        for id in self.done.drain(..) {
+            let _ = ep.send_file_cancel(id);
+        }
     }
 
     /// Starts the next file if none is in flight.

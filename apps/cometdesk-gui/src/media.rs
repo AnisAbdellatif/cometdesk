@@ -138,7 +138,8 @@ impl Media {
         });
     }
 
-    fn remove(&self, image: String) {
+    /// Deletes an image from the device; the caller has asked the user.
+    pub fn remove(&self, image: String) {
         let session = self.session.clone();
         let done = format!("Deleted {image}");
         self.run(done, async move { session.msd_remove(&image).await });
@@ -275,8 +276,9 @@ impl Media {
         s.state.as_ref().and_then(MsdState::mounted).is_some()
     }
 
-    /// Renders virtual media controls inside the side panel accordion.
-    pub fn panel_ui(&mut self, ui: &mut egui::Ui) {
+    /// Renders virtual media controls inside the side panel accordion. Returns an image the
+    /// user wants to delete, to be confirmed first.
+    pub fn panel_ui(&mut self, ui: &mut egui::Ui) -> Option<String> {
         let (state, working, upload) = {
             let s = self.lock();
             (s.state.clone(), s.working, s.upload.clone())
@@ -290,13 +292,13 @@ impl Media {
         }
         let Some(state) = state else {
             ui.label(egui::RichText::new("Reading the device…").color(theme::MUTED));
-            return;
+            return None;
         };
         if !state.enabled {
             ui.label(
                 egui::RichText::new("Virtual media is off on this device").color(theme::MUTED),
             );
-            return;
+            return None;
         }
 
         ui.spacing_mut().item_spacing = egui::vec2(0.0, 12.0);
@@ -339,6 +341,7 @@ impl Media {
                 ui.label(egui::RichText::new("No images on the device").color(theme::MUTED));
             });
         }
+        let mut delete = None;
         let can_mount = !working && !state.drive.connected && state.online && !state.busy;
         for (name, img) in &state.storage.images {
             let card = theme::panel_card();
@@ -427,8 +430,8 @@ impl Media {
                 }
 
                 let in_use = state.drive.connected && state.drive.image.as_deref() == Some(name);
-                if !working && !in_use && ui.add(theme::ghost("Delete image")).clicked() {
-                    self.remove(name.clone());
+                if !working && !in_use && ui.add(theme::ghost("Delete image…")).clicked() {
+                    delete = Some(name.clone());
                 }
             });
         }
@@ -466,5 +469,6 @@ impl Media {
                 ui.label(theme::mono(format!("{} free", size(free)), 11.0).color(theme::MUTED));
             }
         });
+        delete
     }
 }

@@ -1,6 +1,6 @@
 //! Shared helpers for CLI subcommands: streamer keep-alive and interactive confirmation.
 //!
-//! Entry points: `with_streamer`, `confirm`.
+//! Entry points: `with_streamer`, `wait_connected`, `confirm`.
 
 use std::io::{IsTerminal, Write};
 use std::time::Duration;
@@ -15,13 +15,7 @@ pub(super) async fn with_streamer<T>(
     f: impl AsyncFnOnce() -> Result<T>,
 ) -> Result<T> {
     let events = EventSession::spawn(session.clone(), EventOptions::default());
-    let mut conn = events.conn_state();
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        conn.wait_for(|s| *s == ConnState::Connected),
-    )
-    .await
-    .context("event socket did not connect")??;
+    wait_connected(&events).await?;
     // Wait until the streamer reports a captured picture (cold start takes 1-2 s).
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
@@ -38,6 +32,21 @@ pub(super) async fn with_streamer<T>(
     let result = f().await;
     events.close().await;
     result
+}
+
+/// Waits for the event socket; a refused login fails at once with the device's reason.
+pub(crate) async fn wait_connected(events: &EventSession) -> Result<()> {
+    let mut conn = events.conn_state();
+    let state = tokio::time::timeout(
+        Duration::from_secs(5),
+        conn.wait_for(|s| matches!(s, ConnState::Connected | ConnState::LoginRequired(_))),
+    )
+    .await
+    .context("event socket did not connect")??;
+    if let ConnState::LoginRequired(reason) = &*state {
+        bail!("login required: {reason}");
+    }
+    Ok(())
 }
 
 /// Asks on the terminal unless `yes`.

@@ -73,22 +73,27 @@ impl<S: Fn(BridgeState), W: Fn() + Send + Sync> Run<'_, S, W> {
     }
 
     pub(super) async fn poll_clipboard(&mut self, up: bool, settings: &watch::Receiver<Settings>) {
-        if let Some(content) = self.local.poll().await
-            && up
-            && settings.borrow().sends()
-        {
-            tracing::info!(?content, "clipboard to the target");
-            if let Content::Files(paths) = content {
-                queue_clip_files(
-                    paths,
-                    &mut self.queue,
-                    &mut self.batches,
-                    &mut self.next_batch,
-                    self.notes,
-                );
-            } else if let Err(e) = self.ep.send_clip(&content) {
-                tracing::warn!(%e, "cannot send clipboard item");
-            }
+        let Some(content) = self.local.poll().await else {
+            return;
+        };
+        if !up || !settings.borrow().sends() {
+            self.local.forget();
+            return;
+        }
+        tracing::info!(?content, "clipboard to the target");
+        if let Content::Files(paths) = content {
+            queue_clip_files(
+                paths,
+                &mut self.queue,
+                &mut self.batches,
+                &mut self.next_batch,
+                self.notes,
+            );
+            // The batch can still fail, and the user then copies the same files again.
+            self.local.forget();
+        } else if let Err(e) = self.ep.send_clip(&content) {
+            tracing::warn!(%e, "cannot send clipboard item");
+            self.local.forget();
         }
     }
 }

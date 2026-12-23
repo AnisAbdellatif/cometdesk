@@ -5,7 +5,7 @@ use cometdesk::api::edid::{self, EdidPreset};
 
 use crate::clipsync::Request;
 use crate::console::Console;
-use crate::console::state::VideoChange;
+use crate::console::state::{Confirm, VideoChange};
 use crate::theme;
 
 impl Console {
@@ -51,7 +51,7 @@ impl Console {
                         .on_hover_text("Tell the target the monitor is this one")
                         .clicked()
                 {
-                    self.apply_video(VideoChange::Edid(p));
+                    self.confirm = Some(Confirm::Video(VideoChange::Edid(p)));
                     ui.close();
                 }
             }

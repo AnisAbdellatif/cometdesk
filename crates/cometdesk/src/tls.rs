@@ -141,28 +141,6 @@ fn save_pins(path: &Path, pins: &BTreeMap<String, String>) -> io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PinCheck {
-    /// Matches the pinned fingerprint.
-    Match,
-    /// First contact: the fingerprint was pinned now.
-    Pinned,
-    /// A different certificate is pinned for this host.
-    Mismatch { pinned: String },
-}
-
-/// Pure pin decision; persists on first contact.
-pub fn check_pin(store: &PinStore, host: &str, fingerprint: &str) -> io::Result<PinCheck> {
-    match store.get(host) {
-        Some(p) if p == fingerprint => Ok(PinCheck::Match),
-        Some(pinned) => Ok(PinCheck::Mismatch { pinned }),
-        None => {
-            store.pin(host, fingerprint)?;
-            Ok(PinCheck::Pinned)
-        }
-    }
-}
-
 pub fn fingerprint(cert: &[u8]) -> String {
     hex::encode(Sha256::digest(cert))
 }
@@ -300,37 +278,6 @@ pub fn client_config(verifier: Arc<TofuVerifier>) -> Result<Arc<ClientConfig>, r
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn first_contact_pins_then_matches() {
-        let store = PinStore::in_memory();
-        assert_eq!(
-            check_pin(&store, "kvm:443", "aa").unwrap(),
-            PinCheck::Pinned
-        );
-        assert_eq!(check_pin(&store, "kvm:443", "aa").unwrap(), PinCheck::Match);
-    }
-
-    #[test]
-    fn changed_cert_is_rejected() {
-        let store = PinStore::in_memory();
-        check_pin(&store, "kvm", "aa").unwrap();
-        assert_eq!(
-            check_pin(&store, "kvm", "bb").unwrap(),
-            PinCheck::Mismatch {
-                pinned: "aa".into()
-            }
-        );
-        // Not overwritten by the rejected cert.
-        assert_eq!(store.get("kvm").as_deref(), Some("aa"));
-    }
-
-    #[test]
-    fn pins_are_per_host() {
-        let store = PinStore::in_memory();
-        check_pin(&store, "a", "aa").unwrap();
-        assert_eq!(check_pin(&store, "b", "bb").unwrap(), PinCheck::Pinned);
-    }
 
     #[test]
     fn persists_and_reloads() {

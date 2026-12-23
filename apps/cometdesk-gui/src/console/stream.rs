@@ -1,7 +1,7 @@
 //! Video stream lifecycle, frame intake, layout geometry, visibility and power suspension.
 //! Entry points: `Console::on_frame`, `Console::set_visible`, `Console::tick`.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use cometdesk::events::{ConnState, DeviceState, EventOptions, EventSession};
 use cometdesk_media::direct::SourceState;
@@ -223,7 +223,7 @@ impl Console {
     /// Call periodically; returns when it wants to be called again.
     pub fn tick(&mut self, now: Instant) -> Option<Instant> {
         if let Some((_, t)) = &self.notice
-            && now - *t > NOTICE_TIME
+            && now - *t >= NOTICE_TIME
         {
             self.notice = None;
         }
@@ -231,10 +231,11 @@ impl Console {
         if let Some(since) = self.hidden_since
             && self.stream.is_some()
         {
-            if now - since >= HIDDEN_GRACE {
+            // Suspending closes the event socket, which would cut off text being typed.
+            if now - since >= HIDDEN_GRACE && !self.is_typing() {
                 self.suspend();
             } else {
-                let due = since + HIDDEN_GRACE;
+                let due = (since + HIDDEN_GRACE).max(now + Duration::from_secs(1));
                 next = Some(next.map_or(due, |n| n.min(due)));
             }
         }

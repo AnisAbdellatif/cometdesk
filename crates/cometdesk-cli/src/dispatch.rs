@@ -259,13 +259,7 @@ pub(crate) async fn probe(
 
     let events = EventSession::spawn(session.clone(), EventOptions::default());
     let mut sub = events.subscribe();
-    let mut conn = events.conn_state();
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        conn.wait_for(|s| *s == cometdesk::events::ConnState::Connected),
-    )
-    .await
-    .context("event socket did not connect")??;
+    commands::wait_connected(&events).await?;
     println!("event socket connected");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     while let Ok(Ok(ev)) = tokio::time::timeout_at(deadline, sub.recv()).await {

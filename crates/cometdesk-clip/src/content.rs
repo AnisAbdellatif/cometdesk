@@ -142,8 +142,9 @@ impl Dedup {
         self.last = Some(key);
     }
 
-    /// Forget the last content, e.g. after reconnecting, so the current clipboard is
-    /// offered again.
+    /// Forget the last content because it was discarded instead of sent, so that copying it
+    /// again counts as new. Whatever is on the clipboard at the next read is new too: only for
+    /// callers that read it after a change, not on every tick.
     pub fn reset(&mut self) {
         self.last = None;
     }

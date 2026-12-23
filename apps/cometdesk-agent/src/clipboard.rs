@@ -34,6 +34,8 @@ pub enum ClipCommand {
     },
     /// The paste keystroke was sent: restore the previous clipboard soon.
     RestoreSoon,
+    /// A [`Local`] item was discarded, not sent: copying the same content again is new.
+    Forget,
 }
 
 struct Restore {
@@ -112,6 +114,15 @@ fn run(mut clip: Clipboard, cmds: mpsc::Receiver<ClipCommand>, local: mpsc::Send
             Ok(ClipCommand::RestoreSoon) => {
                 if let Some(r) = restore.as_mut() {
                     r.due = Instant::now() + RESTORE_AFTER_PASTE;
+                }
+                continue;
+            }
+            Ok(ClipCommand::Forget) => {
+                // shortcut: off Windows discarded content cannot be sent by copying it again,
+                // as every tick re-reads the clipboard and would send it unasked. Upgrade when
+                // `Sequence` can see changes there too.
+                if cfg!(windows) {
+                    dedup.reset();
                 }
                 continue;
             }
@@ -347,6 +358,17 @@ impl SensitiveChecker {
     }
 
     fn is_sensitive(&mut self) -> bool {
+        // arboard reads through the same protocol there; X11 sees only what XWayland mirrors.
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            use wl_clipboard_rs::paste::{ClipboardType, Seat, get_mime_types};
+            if let Ok(types) = get_mime_types(ClipboardType::Regular, Seat::Unspecified) {
+                return types.contains("x-kde-passwordManagerHint");
+            }
+        }
+        self.is_sensitive_x11()
+    }
+
+    fn is_sensitive_x11(&mut self) -> bool {
         use x11rb::connection::Connection;
         use x11rb::protocol::Event;
         use x11rb::protocol::xproto::*;

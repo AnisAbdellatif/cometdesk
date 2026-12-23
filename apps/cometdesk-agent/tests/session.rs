@@ -1,7 +1,7 @@
 //! Runs the real agent program against this test acting as the GUI: browsing and fetching a
 //! file, then replacing the agent with an "updated" copy and checking that it restarts and
-//! reconnects. Unix only (it relies on the inode changing); uses the agent's instance port,
-//! so it cannot run beside another agent.
+//! reconnects, and stops once unpaired. Unix only (it relies on the inode changing); uses the
+//! agent's instance port, so it cannot run beside another agent.
 #![cfg(unix)]
 
 use std::io::{Read, Write};
@@ -168,6 +168,18 @@ fn browse_fetch_and_update() {
     let gui = Gui::accept(&listener, &secret);
     assert_ne!(std::fs::metadata(&exe).unwrap().ino(), before);
     assert!(!exe.with_file_name("cometdesk-agent.new").exists());
+
+    // Unpaired: the agent does not come back after this session (it would within a second).
+    let unpaired = Command::new(&exe)
+        .arg("unpair")
+        .env("HOME", &config)
+        .env("XDG_CONFIG_HOME", config.join(".config"))
+        .status()
+        .unwrap();
+    assert!(unpaired.success());
     drop(gui);
+    listener.set_nonblocking(true).unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(listener.accept().is_err());
     let _ = std::fs::remove_dir_all(&root);
 }
