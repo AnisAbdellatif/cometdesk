@@ -44,6 +44,27 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - run: cargo clippy -p cometdesk-agent --target ${{ matrix.target }} --all-targets -- -D warnings
+      # Clippy doesn't link: find link errors here, not in the release build.
+      - if: runner.os == 'Windows'
+        run: cargo build --locked -p cometdesk-agent
+      - if: runner.os == 'Windows'
+        run: cargo test --locked -p cometdesk-agent -p cometdesk-clip
+
+  # The relay's session rules, with the Python and aiohttp versions of the Comet's firmware.
+  bridge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install aiohttp==3.10.11
+      - run: |
+          SOCK="$RUNNER_TEMP/bridge.sock"
+          python bridge/cometdesk_bridge.py --unix "$SOCK" --agent-host 127.0.0.1 &
+          # The agent port opens after the client socket.
+          timeout 20 sh -c 'until nc -z 127.0.0.1 47474; do sleep 0.5; done'
+          python bridge/selftest.py --unix "$SOCK" --agent-host 127.0.0.1
 
   deny:
     runs-on: ubuntu-latest

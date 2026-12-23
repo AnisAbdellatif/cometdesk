@@ -9,6 +9,10 @@
 # Restarting kvmd-otg (only when the RNDIS function is missing or its config changed)
 # re-enumerates USB: the target's keyboard and mouse drop for a moment.
 set -eu
+# The terminal may go away (app quit, network drop) while kvmd-otg restarts: stopping there
+# would leave the target without keyboard and mouse. Ignore its hangup, and failed writes to it.
+trap '' HUP
+say() { echo "$*" 2>/dev/null || true; }
 SRC=$(cd "$(dirname "$0")" && pwd)
 BASE=/usr/local/lib/cometdesk-bridge
 EXTRA=/usr/share/kvmd/extras/cometdesk-bridge
@@ -17,7 +21,7 @@ OVERRIDE=/etc/kvmd/override.d/90-cometdesk-rndis.yaml
 # Remove what the app's former name (glkvm) installed: two bridges would fight for the port.
 if [ -e /etc/init.d/S99glkvm-bridge ]; then
 	/etc/init.d/S99glkvm-bridge stop >/dev/null 2>&1
-	echo "removed glkvm-bridge"
+	say "removed glkvm-bridge"
 fi
 rm -rf /etc/init.d/S99glkvm-bridge /usr/local/lib/glkvm-bridge /usr/share/kvmd/extras/glkvm-bridge \
 	/etc/glkvm-bridge /run/kvmd/glkvm-bridge.sock
@@ -25,7 +29,7 @@ OLD=/etc/kvmd/override.d/90-glkvm-rs-rndis.yaml
 OLD2=/etc/kvmd/override.d/90-cometdesk-rs-rndis.yaml
 if [ -f $OLD ] || [ -f $OLD2 ]; then
 	rm -f $OLD $OLD2
-	echo "removed old USB network override"
+	say "removed old USB network override"
 fi
 
 mkdir -p "$BASE/target" "$BASE/agents" "$EXTRA" /etc/cometdesk-bridge /etc/kvmd/override.d
@@ -55,7 +59,7 @@ put() {
 		cp "$1" "$2.new"
 		chmod "$3" "$2.new"
 		mv -f "$2.new" "$2"
-		echo "updated $2"
+		say "updated $2"
 	fi
 }
 
@@ -84,13 +88,22 @@ if ! cmp -s "$SRC/90-cometdesk-rndis.yaml" "$OVERRIDE"; then
 	restart_otg=1
 fi
 if ! ls /sys/kernel/config/usb_gadget/*/configs/*/rndis.usb0 >/dev/null 2>&1; then
-	echo "USB network function missing"
+	say "USB network function missing"
 	restart_otg=1
 fi
 if [ "$restart_otg" = 1 ]; then
-	echo "restarting kvmd-otg (USB re-enumerates)"
+	say "restarting kvmd-otg (USB re-enumerates)"
+	otg_err=$(mktemp)
+	# otg <start|restart>: errors go through a file, so that kvmd-otg never writes to a dead
+	# terminal (Python then exits with a failure of its own).
+	otg() {
+		rc=0
+		/etc/init.d/S50kvmd-otg "$1" >/dev/null 2>"$otg_err" || rc=$?
+		[ ! -s "$otg_err" ] || say "$(cat "$otg_err")"
+		return $rc
+	}
 	# May fail on a stale gadget (see below); whether usb0 appears decides.
-	/etc/init.d/S50kvmd-otg restart >/dev/null || true
+	otg restart || true
 	wait_usb0() {
 		for _ in 1 2 3 4 5 6 7 8 9 10; do
 			[ -e /sys/class/net/usb0 ] && return 0
@@ -101,16 +114,17 @@ if [ "$restart_otg" = 1 ]; then
 	if ! wait_usb0; then
 		# kvmd-otg stop aborts (ENODEV) when the gadget is not bound, leaving a half-built gadget
 		# that makes the next start fail with FileExistsError. Remove it by hand and start again.
-		echo "stale USB gadget: removing it"
+		say "stale USB gadget: removing it"
 		G=/sys/kernel/config/usb_gadget/rockchip
 		# These fail as expected here: UDC when unbound, rmdir on configfs's own folders.
 		echo "" 2>/dev/null >$G/UDC || true
 		find $G -type l -exec rm -f {} + 2>/dev/null || true
 		find $G -depth -type d -exec rmdir {} + 2>/dev/null || true
 		rm -rf /run/kvmd/otg
-		/etc/init.d/S50kvmd-otg start >/dev/null
+		otg start
 		wait_usb0 || true
 	fi
+	rm -f "$otg_err"
 fi
 
 /etc/init.d/S99cometdesk-bridge restart >/dev/null
@@ -122,4 +136,4 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 	sleep 1
 done
 version=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' "$BASE/cometdesk_bridge.py")
-echo "COMETDESK_SETUP_OK $version"
+say "COMETDESK_SETUP_OK $version"

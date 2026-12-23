@@ -10,6 +10,7 @@ CHAIN=cometdesk-bridge-in
 # Root-only runtime folder (lease file, client socket): /tmp and /run/kvmd are writable by
 # other accounts, which could plant links there for root to follow.
 RUNDIR=/run/cometdesk-bridge
+RETRY_PID=$RUNDIR/retry.pid
 PORTS="47474 47475"
 
 # Determine unprivileged user if available (kvmd or nobody)
@@ -66,9 +67,17 @@ link_up() {
 	kvmd-rndis stop >/dev/null 2>&1
 	kill_udhcpd others
 
+	# Down while the rules are rebuilt: a flushed chain lets everything through.
+	ifconfig usb0 down 2>/dev/null
+
 	# Firewall setup must occur regardless of whether ifconfig usb0 succeeds immediately,
 	# so traffic forwarding is never left open if the interface appears later.
 	setup_firewall
+
+	# The firewall is IPv4 only: without this the target reaches every service on usb0's fe80::
+	# address. Before `up`, so the address never exists.
+	f=/proc/sys/net/ipv6/conf/usb0/disable_ipv6
+	[ -e $f ] && echo 1 > $f
 
 	if ! ifconfig usb0 192.168.5.1 netmask 255.255.255.0 up; then
 		return 1
@@ -83,6 +92,11 @@ link_up() {
 }
 
 link_down() {
+	# The retry loop of `start` would bring it back up.
+	[ -f $RETRY_PID ] && kill "$(cat $RETRY_PID)" 2>/dev/null
+	rm -f $RETRY_PID
+	# First: the rules below must not be removed from a live link. link_up brings it up again.
+	ifconfig usb0 down 2>/dev/null
 	kill_udhcpd ours
 	rm -f $DHCP_PID
 	iptables -D INPUT -i usb0 -j $CHAIN 2>/dev/null
@@ -106,12 +120,15 @@ start() {
 		link_status=DEGRADED
 		# At boot S99 scripts run in parallel and kvmd-otg may create usb0 a few seconds later:
 		# keep retrying the link (not just the listeners) for up to 2 minutes.
+		mkdir -p -m 755 $RUNDIR
 		(
 			for _ in $(seq 60); do
 				sleep 2
-				[ -e /sys/class/net/usb0 ] && link_up >/dev/null 2>&1 && exit 0
+				[ -e /sys/class/net/usb0 ] && link_up >/dev/null 2>&1 && break
 			done
+			rm -f $RETRY_PID
 		) </dev/null >/dev/null 2>&1 &
+		echo $! > $RETRY_PID
 	fi
 	user_opt=""
 	[ -n "$BRIDGE_USER" ] && user_opt="--user $BRIDGE_USER"
