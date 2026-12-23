@@ -86,7 +86,13 @@ impl DevicesUi {
         form
     }
 
-    pub fn new(store: Store, rt: Handle, proxy: EventLoopProxy<UserEvent>) -> Self {
+    /// `error` is shown at start, e.g. why the saved devices could not be read.
+    pub fn new(
+        store: Store,
+        error: Option<String>,
+        rt: Handle,
+        proxy: EventLoopProxy<UserEvent>,
+    ) -> Self {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
         let env_password = match (env("COMETDESK_HOST"), env("COMETDESK_PASSWORD")) {
             (Some(host), Some(pw)) => Some((
@@ -102,7 +108,7 @@ impl DevicesUi {
             proxy,
             form: None,
             prompt: None,
-            error: None,
+            error,
             env_password,
             looking_up: None,
             logo: None,

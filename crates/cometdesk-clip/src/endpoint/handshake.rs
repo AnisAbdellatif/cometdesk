@@ -32,7 +32,8 @@ impl Endpoint {
             out: Vec::new(),
             scratch: Vec::new(),
             incoming: None,
-            files: HashMap::new(),
+            sending: HashMap::new(),
+            receiving: HashMap::new(),
             next_id: 1,
             limited: false,
         };

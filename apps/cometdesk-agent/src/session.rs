@@ -15,6 +15,9 @@ use crate::{
 
 /// The GUI pings every 15 s once the session is up.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(45);
+/// Without a GUI the relay is silent, and so is a link that died (Comet unplugged): reconnect
+/// now and then, or the agent would wait on a dead connection forever.
+const WAITING_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const READ_SLICE: Duration = Duration::from_millis(100);
 /// Notify the user when an unplugged target drops to this percentage.
 const BATTERY_LOW: u8 = 15;
@@ -231,8 +234,13 @@ pub(crate) fn session(
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
             Err(e) => return Err(lost(e, up)),
         }
-        if ep.is_ready() && last_rx.elapsed() > IDLE_TIMEOUT {
-            return Err(SessionEnd::Lost("no traffic from the GUI".into(), true));
+        let (limit, why) = if ep.is_ready() {
+            (IDLE_TIMEOUT, "no traffic from the GUI")
+        } else {
+            (WAITING_TIMEOUT, "no GUI yet; checking the link")
+        };
+        if last_rx.elapsed() > limit {
+            return Err(SessionEnd::Lost(why.into(), true));
         }
         loop {
             match local_rx.try_recv() {

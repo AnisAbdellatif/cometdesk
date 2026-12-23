@@ -132,11 +132,11 @@ impl Endpoint {
                 if size > MAX_FILE || (purpose == Purpose::Update && size > MAX_UPDATE) {
                     return Err(Error::Message("file too large".into()));
                 }
-                // Shared with outgoing transfers; a peer only ever needs one clipboard batch open.
-                if self.files.len() >= 4 * MAX_CLIP_FILES {
+                // A peer only ever needs one clipboard batch open.
+                if self.receiving.len() >= 4 * MAX_CLIP_FILES {
                     return Err(Error::Message("too many files at once".into()));
                 }
-                self.files.insert(id, Sha256::new());
+                self.receiving.insert(id, Sha256::new());
                 events.push(Event::FileOffer {
                     id,
                     name,
@@ -153,19 +153,19 @@ impl Endpoint {
             Msg::FileData { id, data } => {
                 // Unknown ids are a cancelled or refused file whose data was already in
                 // flight: drop it quietly.
-                if let Some(hash) = self.files.get_mut(&id) {
+                if let Some(hash) = self.receiving.get_mut(&id) {
                     hash.update(&data);
                     events.push(Event::FileData { id, data });
                 }
             }
             Msg::FileEnd { id, sha256 } => {
-                if let Some(hash) = self.files.remove(&id) {
+                if let Some(hash) = self.receiving.remove(&id) {
                     let intact = <[u8; 32]>::from(hash.finalize()) == sha256;
                     events.push(Event::FileEnd { id, intact });
                 }
             }
             Msg::FileCancel { id } => {
-                self.files.remove(&id);
+                self.receiving.remove(&id);
                 events.push(Event::FileCancel { id });
             }
             Msg::FileResult { id, result } => {

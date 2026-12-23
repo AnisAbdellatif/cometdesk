@@ -137,6 +137,29 @@ impl HidSender {
         // Non-blocking: a full queue (socket down, input still arriving) drops the command.
         let _ = self.tx.try_send(cmd);
     }
+    /// Sends `cmds` with a pause of `gap` after each, for typing text. Input sent while the
+    /// socket is down is dropped, so this stops with an error as soon as `conn` (see
+    /// [`EventSession::conn_state`]) is not connected or changes, instead of leaving a gap.
+    pub async fn send_paced(
+        &self,
+        conn: &mut watch::Receiver<ConnState>,
+        cmds: impl IntoIterator<Item = HidCommand>,
+        gap: Duration,
+    ) -> Result<(), &'static str> {
+        let mut up = *conn.borrow_and_update() == ConnState::Connected;
+        for cmd in cmds {
+            if !up {
+                break;
+            }
+            self.send(cmd);
+            up = tokio::time::timeout(gap, conn.changed()).await.is_err();
+        }
+        if up {
+            return Ok(());
+        }
+        self.release_all();
+        Err("the connection to the device was lost")
+    }
     pub fn key(&self, code: &'static str, pressed: bool) {
         self.send(HidCommand::Key { code, pressed });
     }
