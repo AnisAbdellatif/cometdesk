@@ -1,24 +1,32 @@
 //! `Comet`: one device session, opened on first use and kept for the life of the server, and the
-//! actions the tools map to. Nothing stays pressed between calls.
+//! actions the tools map to. This file has the session and the picture; `input` types and clicks,
+//! `device` has power, virtual media and Wake-on-LAN, `target` talks to `cometdesk-agent` over `link`.
 //!
-//! To change what an action sends read `cometdesk::hid`; for the session, `cometdesk::events`.
+//! For the session itself read `cometdesk::events`.
+
+mod device;
+mod input;
+mod link;
+mod target;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use bytes::Bytes;
-use cometdesk::api::atx::PowerAction;
 use cometdesk::api::streamer::SnapshotOptions;
 use cometdesk::events::{ConnState, EventOptions, EventSession};
-use cometdesk::hid::{HidCommand, MouseButton, to_abs};
-use cometdesk::layout::{self, Platform};
+use cometdesk::layout::Platform;
 use cometdesk::tls::PinStore;
 use cometdesk::{Credentials, Session};
+use cometdesk_clip::Secret;
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep, timeout};
 
-use crate::{keys, screen};
+use crate::screen;
+
+pub use self::input::MAX_TYPE;
+pub use self::target::MAX_PASTE;
 
 /// Default screenshot box: about what vision models take without scaling it down again, which
 /// would shift the coordinates they answer with.
@@ -27,14 +35,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// The device needs 1-2 s to start capturing.
 const PICTURE_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(250);
-/// Pause after each key event while typing, as in the GUI.
-const TYPE_GAP: Duration = Duration::from_millis(5);
-/// Pause after each event of a key combination, click or drag.
-const INPUT_GAP: Duration = Duration::from_millis(20);
-const REPEAT_GAP: Duration = Duration::from_millis(100);
-const DRAG_STEPS: i32 = 10;
-/// About a minute of typing.
-pub const MAX_TYPE: usize = 4000;
+/// Largest `region` cut-out, in pixels: a lossless picture of more than this is slow to look at.
+const MAX_REGION: usize = 2_000_000;
 
 pub struct Comet {
     host: String,
@@ -42,6 +44,8 @@ pub struct Comet {
     /// Keyboard layout of the target; the device's default if `None`.
     keymap: Option<String>,
     platform: Platform,
+    /// Pairing secret of `cometdesk-agent` on the target, if the user gave it.
+    pairing: Option<Secret>,
     live: Option<(Session, EventSession)>,
     /// Size of the last picture handed out: pointer coordinates are pixels in it.
     shown: Option<(u32, u32)>,
@@ -59,15 +63,22 @@ impl Comet {
         creds: Credentials,
         keymap: Option<String>,
         platform: Platform,
+        pairing: Option<Secret>,
     ) -> Self {
         Self {
             host,
             creds,
             keymap,
             platform,
+            pairing,
             live: None,
             shown: None,
         }
+    }
+
+    /// Whether the tools that need `cometdesk-agent` on the target can work.
+    pub fn paired(&self) -> bool {
+        self.pairing.is_some()
     }
 
     /// Logs in afresh with this 2FA code on the next call.
@@ -133,8 +144,39 @@ impl Comet {
         }))
     }
 
-    /// The current picture, scaled down to `VIEW_SIZE` unless `full`. Waits for the device to start capturing.
+    /// The current picture, scaled down to `VIEW_SIZE` unless `full`.
     pub async fn screenshot(&mut self, full: bool) -> Result<(Bytes, (u32, u32))> {
+        let jpeg = self.capture(full).await?;
+        let size = screen::size(&jpeg)?;
+        self.shown = Some(size);
+        Ok((jpeg, size))
+    }
+
+    /// Part of the screen (x, y, width, height in pixels of the latest screenshot) at full
+    /// resolution, as PNG. Pointer coordinates keep referring to the latest screenshot.
+    pub async fn region(&mut self, [x, y, w, h]: [f64; 4]) -> Result<(Vec<u8>, (u32, u32))> {
+        let shown = self
+            .shown
+            .context("take a screenshot first: `region` is in pixels of the latest one")?;
+        let (sw, sh) = (f64::from(shown.0), f64::from(shown.1));
+        ensure!(
+            x >= 0.0 && y >= 0.0 && w >= 1.0 && h >= 1.0 && x + w <= sw && y + h <= sh,
+            "the region is not inside the latest screenshot ({}x{})",
+            shown.0,
+            shown.1
+        );
+        let jpeg = self.capture(true).await?;
+        let part = [x / sw, y / sh, w / sw, h / sh];
+        let (rgba, (w, h)) = screen::crop(&jpeg, part)?;
+        ensure!(
+            rgba.len() / 4 <= MAX_REGION,
+            "the region is {w}x{h} at full resolution; pick a smaller one or use `full`"
+        );
+        Ok((cometdesk_clip::encode_png(w, h, &rgba)?, (w, h)))
+    }
+
+    /// Waits for the device to start capturing.
+    async fn capture(&mut self, full: bool) -> Result<Bytes> {
         let (session, _) = self.live().await?;
         let deadline = Instant::now() + PICTURE_TIMEOUT;
         loop {
@@ -147,15 +189,12 @@ impl Comet {
             }
             sleep(POLL).await;
         }
-        let jpeg = session
+        Ok(session
             .snapshot(SnapshotOptions {
                 allow_offline: false,
                 preview: (!full).then_some(VIEW_SIZE),
             })
-            .await?;
-        let size = screen::size(&jpeg)?;
-        self.shown = Some(size);
-        Ok((jpeg, size))
+            .await?)
     }
 
     /// Waits until the picture holds still for `quiet`, or differs from what it is now. Says how
@@ -200,149 +239,6 @@ impl Comet {
             }
         }
         Ok(None)
-    }
-
-    async fn send(
-        &mut self,
-        cmds: impl IntoIterator<Item = HidCommand>,
-        gap: Duration,
-    ) -> Result<()> {
-        let (_, events) = self.live().await?;
-        let mut conn = events.conn_state();
-        events
-            .hid()
-            .send_paced(&mut conn, cmds, gap)
-            .await
-            .map_err(|e| anyhow::anyhow!("{e}; the input may be incomplete, take a screenshot"))
-    }
-
-    /// Types `text` key by key. Refuses text the layout cannot produce before typing any of it.
-    pub async fn type_text(&mut self, text: &str, keymap: Option<String>) -> Result<String> {
-        let n = text.chars().count();
-        ensure!(
-            n <= MAX_TYPE,
-            "{n} characters; type at most {MAX_TYPE} per call"
-        );
-        let (platform, configured) = (self.platform, self.keymap.clone());
-        let (session, events) = self.live().await?;
-        let name = match keymap.or(configured) {
-            Some(k) => k,
-            None => session.hid_keymaps().await?.default,
-        };
-        let layout = layout::layout(&name, platform)
-            .with_context(|| format!("no layout `{name}`; have {}", layout::names().join(" ")))?;
-        let missing = layout.missing(text);
-        ensure!(
-            missing.is_empty(),
-            "nothing typed: the {name} layout cannot type {missing:?}"
-        );
-        let hid = events.device_state().borrow().hid().unwrap_or_default();
-        let cmds: Vec<_> = text.chars().filter_map(|c| layout.keys(c)).collect();
-        self.send(cmds.into_iter().flatten(), TYPE_GAP).await?;
-        let mut note = format!("typed {n} characters");
-        if hid.keyboard.leds.caps {
-            note += "; WARNING: Caps Lock is on, letters came out in the wrong case";
-        }
-        if !hid.keyboard.online {
-            note += "; WARNING: the target has not picked up the USB keyboard";
-        }
-        Ok(note)
-    }
-
-    /// Presses `names` in order and releases them in reverse, `repeat` times.
-    pub async fn press(&mut self, names: &[String], repeat: u32) -> Result<()> {
-        ensure!(!names.is_empty(), "`keys` is empty");
-        let codes = names
-            .iter()
-            .map(|n| {
-                keys::lookup(n).with_context(|| {
-                    format!("unknown key `{n}`; use W3C codes such as KeyA, Enter, ControlLeft")
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let press = codes.iter().map(|&code| (code, true));
-        let release = codes.iter().rev().map(|&code| (code, false));
-        let combo: Vec<_> = press
-            .chain(release)
-            .map(|(code, pressed)| HidCommand::Key { code, pressed })
-            .collect();
-        for i in 0..repeat {
-            if i > 0 {
-                sleep(REPEAT_GAP).await;
-            }
-            self.send(combo.clone(), INPUT_GAP).await?;
-        }
-        Ok(())
-    }
-
-    /// Pixels in the last screenshot to device units.
-    async fn position(&mut self, (x, y): (f64, f64)) -> Result<(i16, i16)> {
-        let (w, h) = self
-            .shown
-            .context("take a screenshot first: coordinates are pixels in the latest one")?;
-        ensure!(
-            (0.0..f64::from(w)).contains(&x) && (0.0..f64::from(h)).contains(&y),
-            "({x}, {y}) is outside the latest screenshot ({w}x{h})"
-        );
-        let (_, events) = self.live().await?;
-        let hid = events.device_state().borrow().hid();
-        ensure!(
-            hid.is_none_or(|h| h.mouse.absolute),
-            "the device's mouse is in relative mode; switch it to absolute in the device's settings"
-        );
-        let abs = |v: f64, size: u32| to_abs(((v + 0.5) / f64::from(size)) as f32);
-        Ok((abs(x, w), abs(y, h)))
-    }
-
-    pub async fn click(&mut self, at: (f64, f64), button: MouseButton, count: u32) -> Result<()> {
-        let (x, y) = self.position(at).await?;
-        let mut cmds = vec![HidCommand::MoveAbs { x, y }];
-        for _ in 0..count {
-            for pressed in [true, false] {
-                cmds.push(HidCommand::Button { button, pressed });
-            }
-        }
-        self.send(cmds, INPUT_GAP).await
-    }
-
-    pub async fn drag(&mut self, from: (f64, f64), to: (f64, f64)) -> Result<()> {
-        let (x0, y0) = self.position(from).await?;
-        let (x1, y1) = self.position(to).await?;
-        let part = |a: i16, b: i16, i: i32| {
-            (i32::from(a) + (i32::from(b) - i32::from(a)) * i / DRAG_STEPS) as i16
-        };
-        let button = |pressed| HidCommand::Button {
-            button: MouseButton::Left,
-            pressed,
-        };
-        let mut cmds = vec![HidCommand::MoveAbs { x: x0, y: y0 }, button(true)];
-        cmds.extend((1..=DRAG_STEPS).map(|i| HidCommand::MoveAbs {
-            x: part(x0, x1, i),
-            y: part(y0, y1, i),
-        }));
-        cmds.push(button(false));
-        self.send(cmds, INPUT_GAP).await
-    }
-
-    /// Turns the wheel `(dx, dy)` notches at `at`; positive is right and up.
-    pub async fn scroll(&mut self, at: (f64, f64), (dx, dy): (i8, i8)) -> Result<()> {
-        let (x, y) = self.position(at).await?;
-        let cmds = [HidCommand::MoveAbs { x, y }, HidCommand::Wheel { dx, dy }];
-        self.send(cmds, INPUT_GAP).await
-    }
-
-    pub async fn power(&mut self, action: PowerAction) -> Result<String> {
-        let (session, _) = self.live().await?;
-        ensure!(
-            session.atx_state().await?.enabled,
-            "ATX is not enabled on this device (no ATX board configured)"
-        );
-        session.atx_power(action, true).await?;
-        let led = session.atx_state().await?.power;
-        Ok(format!(
-            "done; power LED: {}",
-            led.as_deref().unwrap_or("unknown")
-        ))
     }
 
     pub async fn close(self) {

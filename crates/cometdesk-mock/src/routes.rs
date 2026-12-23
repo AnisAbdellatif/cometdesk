@@ -101,6 +101,11 @@ pub fn route(state: &State, req: &Request) -> Reply {
         query: req.query.clone(),
         body: req.body.clone(),
     });
+    if req.path == crate::relay::STATUS_PATH
+        && let Some(relay) = &state.relay
+    {
+        return Reply::bare(relay.status());
+    }
     let atx_on = state.config.atx;
     match (m, p) {
         ("POST", "auth/logout") => {

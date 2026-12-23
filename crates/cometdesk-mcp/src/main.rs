@@ -2,12 +2,14 @@
 //! a window or GPU. An MCP server on stdin/stdout; see `docs/automation.md` for setup.
 //!
 //! Credentials are the CLI's: `COMETDESK_HOST`, `COMETDESK_USER` (default `admin`) and
-//! `COMETDESK_PASSWORD`, from the environment or a `.env` file.
+//! `COMETDESK_PASSWORD`, from the environment or a `.env` file. `COMETDESK_PAIRING`, the pairing code
+//! of `cometdesk-agent` on the target, adds the tools that need that agent.
 //!
-//! Entry point: `main`; `answer` handles one JSON-RPC message. The tools are in `tools.rs`.
+//! Entry point: `main`; `answer` handles one JSON-RPC message. The tools are in `schema.rs` and `tools.rs`.
 
 mod comet;
 mod keys;
+mod schema;
 mod screen;
 #[cfg(test)]
 mod tests;
@@ -19,6 +21,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use cometdesk::Credentials;
 use cometdesk::layout::Platform;
+use cometdesk_clip::Secret;
 use serde_json::{Value, json};
 
 use self::comet::Comet;
@@ -66,7 +69,12 @@ fn main() -> Result<()> {
     } else {
         Platform::Windows
     };
-    let mut comet = Comet::new(host, Credentials::new(user, password), cli.keymap, platform);
+    let pairing = env("COMETDESK_PAIRING")
+        .filter(|c| !c.is_empty())
+        .map(|c| Secret::from_code(&c).context("COMETDESK_PAIRING is not a pairing code"))
+        .transpose()?;
+    let creds = Credentials::new(user, password);
+    let mut comet = Comet::new(host, creds, cli.keymap, platform, pairing);
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -112,11 +120,11 @@ async fn answer(comet: &mut Comet, line: &str) -> Option<Value> {
                 "protocolVersion": version,
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "cometdesk", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": tools::INSTRUCTIONS,
+                "instructions": schema::INSTRUCTIONS,
             })
         }
         "ping" => json!({}),
-        "tools/list" => json!({"tools": tools::list()}),
+        "tools/list" => json!({"tools": schema::list(comet.paired())}),
         "tools/call" => {
             let args = match &params["arguments"] {
                 Value::Null => json!({}),

@@ -1,6 +1,6 @@
 //! Unit tests for the screen comparison, key names and the tool list.
 
-use crate::{keys, screen, tools};
+use crate::{keys, schema, screen};
 
 const JPEG: &[u8] = include_bytes!("../../cometdesk-mock/src/snapshot.jpg");
 
@@ -9,6 +9,20 @@ fn reads_size_and_brightness() {
     assert_eq!(screen::size(JPEG).unwrap(), (16, 16));
     assert_eq!(screen::luma(JPEG).unwrap().len(), 16 * 16);
     assert!(screen::size(b"not a jpeg").is_err());
+}
+
+#[test]
+fn crops_at_full_resolution() {
+    let whole = screen::crop(JPEG, [0.0, 0.0, 1.0, 1.0]).unwrap();
+    assert_eq!((whole.0.len(), whole.1), (16 * 16 * 4, (16, 16)));
+    let (part, size) = screen::crop(JPEG, [0.5, 0.25, 0.5, 0.125]).unwrap();
+    assert_eq!(size, (8, 2));
+    assert_eq!(part[..32], whole.0[(4 * 16 + 8) * 4..][..32]);
+    // Never empty, even for less than a pixel at the edge.
+    assert_eq!(
+        screen::crop(JPEG, [0.99, 0.99, 0.001, 0.001]).unwrap().1,
+        (1, 1)
+    );
 }
 
 #[test]
@@ -38,10 +52,10 @@ fn only_known_keys() {
 
 #[test]
 fn every_tool_has_a_closed_schema() {
-    let list = tools::list();
-    let list = list.as_array().unwrap();
-    assert_eq!(list.len(), 9);
-    for t in list {
+    assert_eq!(schema::list(false).len(), 11);
+    let list = schema::list(true);
+    assert_eq!(list.len(), 18);
+    for t in &list {
         let s = &t["inputSchema"];
         assert_eq!(s["additionalProperties"], false);
         for r in s["required"].as_array().unwrap() {

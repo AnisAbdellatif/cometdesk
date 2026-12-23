@@ -1073,10 +1073,13 @@ dependencies = [
  "bytes",
  "clap",
  "cometdesk",
+ "cometdesk-clip",
  "cometdesk-mock",
+ "futures-util",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-tungstenite",
  "tracing-subscriber",
  "zune-jpeg",
 ]

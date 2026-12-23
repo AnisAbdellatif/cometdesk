@@ -1,102 +1,12 @@
 //! End-to-end tests: the `cometdesk-mcp` binary over stdio against the in-process mock device.
-//! Entry points: the `#[tokio::test]`s; `Agent` is the shared harness (a minimal MCP client).
+//! Entry points: the `#[tokio::test]`s; the MCP client is in `common`.
 
-use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+mod common;
 
-use cometdesk_mock::{Config, MockDevice, PASSWORD, TOTP, USER};
+use cometdesk_mock::{Config, MockDevice, TOTP};
 use serde_json::{Value, json};
 
-struct Agent {
-    child: Child,
-    to: Option<ChildStdin>,
-    from: BufReader<ChildStdout>,
-    home: PathBuf,
-}
-
-impl Agent {
-    fn start(dev: &MockDevice, name: &str) -> Agent {
-        let home =
-            std::env::temp_dir().join(format!("cometdesk-mcp-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&home).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_cometdesk-mcp"))
-            .env("COMETDESK_HOST", dev.host())
-            .env("COMETDESK_USER", USER)
-            .env("COMETDESK_PASSWORD", PASSWORD)
-            .env("HOME", &home)
-            .env("XDG_CONFIG_HOME", &home)
-            .current_dir(&home)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        Agent {
-            to: child.stdin.take(),
-            from: BufReader::new(child.stdout.take().unwrap()),
-            child,
-            home,
-        }
-    }
-
-    fn send(&mut self, line: &str) {
-        writeln!(self.to.as_mut().unwrap(), "{line}").unwrap();
-    }
-
-    /// Blocks this worker only; the mock runs on the others.
-    fn request(&mut self, method: &str, params: Value) -> Value {
-        self.send(
-            &json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": params}).to_string(),
-        );
-        self.reply()
-    }
-
-    fn reply(&mut self) -> Value {
-        let mut line = String::new();
-        tokio::task::block_in_place(|| self.from.read_line(&mut line)).unwrap();
-        serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line:?}"))
-    }
-
-    /// Content blocks of a tool call that must succeed.
-    fn call(&mut self, name: &str, args: Value) -> Vec<Value> {
-        let r = self.request("tools/call", json!({"name": name, "arguments": args}));
-        assert!(r["result"]["isError"].is_null(), "{name}: {r}");
-        r["result"]["content"].as_array().unwrap().clone()
-    }
-
-    /// Error text of a tool call that must fail.
-    fn fail(&mut self, name: &str, args: Value) -> String {
-        let r = self.request("tools/call", json!({"name": name, "arguments": args}));
-        assert_eq!(r["result"]["isError"], true, "{name}: {r}");
-        r["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    }
-}
-
-impl Drop for Agent {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.home);
-    }
-}
-
-/// Key frames as `+KeyA` / `-KeyA`.
-fn keys(dev: &MockDevice) -> Vec<String> {
-    dev.hid_frames()
-        .iter()
-        .filter(|f| f[0] == 1)
-        .map(|f| {
-            format!(
-                "{}{}",
-                if f[1] & 1 == 1 { '+' } else { '-' },
-                String::from_utf8_lossy(&f[2..])
-            )
-        })
-        .collect()
-}
+use common::{Agent, keys};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn handshake_needs_no_device_session() {
@@ -241,6 +151,103 @@ async fn pointer_uses_screenshot_pixels() {
     assert_eq!(drag[1], b"\x02\x01left");
     assert_eq!(drag.last().unwrap(), b"\x02\x00left");
     assert_eq!(at(&drag[drag.len() - 2]), (30719, 30719));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn zooms_without_moving_the_pointer_grid() {
+    let dev = MockDevice::start(Config::default()).await;
+    let mut a = Agent::start(&dev, "zoom");
+    let zoom = json!({"region": [8, 0, 8, 4]});
+    assert!(a.fail("screenshot", zoom.clone()).contains("first"));
+    a.call("screenshot", json!({})); // 16x16
+    let r = a.call("screenshot", zoom);
+    assert_eq!(r[0]["text"], "region, 8x4");
+    assert_eq!(r[1]["mimeType"], "image/png");
+    assert!(
+        a.fail("screenshot", json!({"region": [8, 0, 9, 4]}))
+            .contains("not inside")
+    );
+    a.call("click", json!({"x": 15, "y": 15, "count": 0}));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn holds_keys() {
+    let dev = MockDevice::start(Config::default()).await;
+    let mut a = Agent::start(&dev, "hold");
+    a.call("screenshot", json!({}));
+    a.call(
+        "click",
+        json!({"x": 1, "y": 1, "with": ["ControlLeft", "ShiftLeft"]}),
+    );
+    let kinds: Vec<u8> = dev.hid_frames().iter().map(|f| f[0]).collect();
+    assert_eq!(kinds, [3, 1, 1, 2, 2, 1, 1], "keys around the click");
+    let start = std::time::Instant::now();
+    a.call("key", json!({"keys": ["AltLeft"], "hold_ms": 700}));
+    assert!(start.elapsed().as_millis() >= 700);
+    let held = keys(&dev);
+    assert_eq!(held[held.len() - 2..], ["+AltLeft", "-AltLeft"]);
+    a.call("type", json!({"text": "a", "slow": true}));
+    assert_eq!(keys(&dev).last().unwrap(), "-KeyA");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn virtual_media() {
+    let dev = MockDevice::start(Config::default()).await;
+    let mut a = Agent::start(&dev, "media");
+    let mut media = |args: Value| -> Value {
+        let r = a.call("media", args);
+        serde_json::from_str(r[0]["text"].as_str().unwrap()).unwrap()
+    };
+    assert_eq!(media(json!({}))["images"][0]["name"], "image-0.iso");
+    let r = media(json!({"action": "insert", "image": "image-0.iso"}));
+    assert_eq!(
+        (&r["inserted"], &r["drive"]),
+        (&json!("image-0.iso"), &json!("cdrom"))
+    );
+    assert_eq!(media(json!({"action": "eject"}))["inserted"], Value::Null);
+    let r = media(json!({"action": "insert", "image": "image-0.iso", "drive": "usb"}));
+    assert_eq!(r["drive"], "usb");
+
+    let img = a.home.join("boot.img");
+    std::fs::write(&img, [7u8; 5000]).unwrap();
+    let r = a.call("media", json!({"action": "upload", "path": img}));
+    let r = r[0]["text"].as_str().unwrap();
+    assert!(
+        r.contains(r#""name":"boot.img""#) && r.contains("5000"),
+        "{r}"
+    );
+    for (args, why) in [
+        (
+            json!({"action": "insert", "image": "boot.img"}),
+            "eject it first",
+        ),
+        (json!({"action": "upload", "path": img}), "already exists"),
+        (
+            json!({"action": "upload", "path": "/nope.iso"}),
+            "/nope.iso",
+        ),
+    ] {
+        let e = a.fail("media", args);
+        assert!(e.contains(why), "{e}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn wakes_a_machine() {
+    let dev = MockDevice::start(Config::default()).await;
+    let mut a = Agent::start(&dev, "wol");
+    assert!(
+        a.call("wake", json!({}))[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("no saved")
+    );
+    a.call("wake", json!({"mac": "AA-BB-CC-DD-EE-FF"}));
+    assert_eq!(
+        dev.calls_to("/api/wol/wake")[0].query,
+        "mac=aa%3Abb%3Acc%3Add%3Aee%3Aff"
+    );
+    assert!(a.fail("wake", json!({"mac": "x"})).contains("invalid MAC"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
