@@ -8,7 +8,13 @@ Non-goals (for now): reimplementing the web app's Settings Center, GL cloud, Win
 Linux builds. They are in the backlog (§8) and get pulled in only when a concrete need
 appears. Until then, the GUI has an **"Open device settings"** button that opens the web UI.
 
-Reference device: GL-RM1 "Comet", firmware V1.10.1, kvmd 4.82, at `192.168.8.174`.
+Reference device: GL-RM1 "Comet", firmware V1.10.1, kvmd 4.82, at `192.168.8.174`. The bridge
+setup also handles V1.10.3.
+
+**Status (0.1.3, 2026-12)**: Phases 0 to 3 are built and the app ships as a signed, notarized dmg. Still
+open: the M1 latency film and M2/M3 in watts (`bench/results.md`). §8 marks which backlog items are
+done. Sections 1 to 7 keep the original plan; where the code went another way, a note says so.
+For the code as it is, read `docs/ARCHITECTURE.md`.
 
 ## 0. Decisions
 
@@ -74,17 +80,22 @@ Whether gl-pion accepts plain RTP without FlexFEC is answered at the start of Ph
 
 ## 2. Architecture
 
-Cargo workspace, async on `tokio`, all TLS via `rustls`. Four crates; split further only
-when compile times or a second consumer demand it.
+Cargo workspace, async on `tokio`, all TLS via `rustls`. Split further only when compile times
+or a second consumer demand it.
 
 ```
 cometdesk/
   crates/
     cometdesk/          SDK: proto types (serde), REST client, /api/ws events + HID. Light deps.
     cometdesk-media/    Video/audio sources (Direct, Pion), decoders (VideoToolbox). Heavy deps.
-    cometdesk-cli/      `cometdesk` CLI: dogfoods the SDK (view, snapshot, power, wake, type).
+    cometdesk-view/     Frames to the GPU, input mapping, keymap. Shared by the CLI viewer and the GUI.
+    cometdesk-clip/     Encrypted GUI <-> agent protocol. No other cometdesk deps.
+    cometdesk-cli/      `cometdesk-cli`: dogfoods the SDK (view, snapshot, power, wake, type).
+    cometdesk-mock/     Fake device for tests.
   apps/
-    cometdesk-gui/      eframe/egui desktop app.
+    cometdesk-gui/      egui/winit desktop app.
+    cometdesk-agent/    Optional helper on the target (clipboard, files, info).
+  bridge/               Relay on the Comet between agent and GUI (Python).
 ```
 
 ### 2.1 `cometdesk::client` (REST)
@@ -200,13 +211,13 @@ Rules for every source:
 
 `/lws/ws` (Native) is out of scope: proprietary, and it disables Janus.
 
-**Status (branch `phase3-webrtc`)**: all three sources exist behind one switch,
+**Status**: all three sources exist behind one switch,
 `cometdesk_media::start(session, SourceOptions { transport, .. })` with `Transport::{Direct,
 Pion, Janus}` (CLI: `view --transport direct|pion|janus`; GUI: `COMETDESK_TRANSPORT`). Pion and
-Janus share a str0m engine (`rtc.rs`): H.264 only, host candidates only (str0m has no
+Janus share a str0m engine (`rtc/`): host candidates only (str0m has no
 STUN/TURN, so the device must be reachable over UDP: LAN or VPN), NACK/RTX, PLI for keyframes.
 Pion also receives **FlexFEC-03**: the offer is munged like the web app's, repair packets reach
-`flexfec.rs` through a small patch of str0m (`vendor/str0m/CometDesk.md`), and rebuilt packets are
+`flexfec/` through a small patch of str0m (`vendor/str0m/COMETDESK.md`), and rebuilt packets are
 injected into the receive path. gl-pion's repair layout is documented in `docs/protocol.md`.
 Verified against the Comet over Tailscale on 2026-10-29: handshakes work (Pion SDPs are base64
 JSON), every group XORs to zero. Without FEC the stream does not survive loss (gl-pion sends
@@ -219,7 +230,7 @@ used: str0m has no STUN/TURN client, so relayed paths are out of scope.
 Audio: `pion::start_audio` or `janus::start_audio` opens a second, audio-only connection (`speaker: true`,
 Opus recv-only); `audio::Player` decodes with the pure-Rust `opus-decoder` (no libopus/cmake)
 and plays through `cpal` with a 40 ms prebuffer and a 150 ms latency cap. CLI: `view --transport
-pion --audio`; GUI: Video menu → "Play audio". Unit-tested for the decoder glue and buffer
+pion --audio`; GUI: Panel → Video → "Play audio". Unit-tested for the decoder glue and buffer
 behavior. On the device (2026-10-29) both Pion and Janus audio deliver Opus once the target
 plays sound, and decode and reach the output callback; the source follows the device's video
 mode (`audio::start`); `direct_h264` falls back to Pion audio (untested).
@@ -249,12 +260,12 @@ pub enum DecodedFrame {
 
 ### 2.5 Audio (Phase 3)
 
-Opus from Pion, decoded with `audiopus`, played with `cpal`. Microphone: backlog.
+Opus from Pion or Janus, decoded with `opus-decoder` (pure Rust), played with `cpal`. Microphone: backlog.
 
 ## 3. GUI (`apps/cometdesk-gui`)
 
-**eframe + egui on the wgpu backend.** The video is a wgpu texture drawn through an egui
-paint callback, not an egui widget.
+**egui on wgpu, with our own winit event loop** (planned as eframe). The video is a wgpu texture
+drawn under the egui UI, not an egui widget.
 
 Video rendering:
 - **Zero-copy (default, done)**: the decoder's IOSurface planes are wrapped as Metal textures
@@ -293,7 +304,8 @@ Input (v1):
   and resumes with its previous state when the overlay closes.
 - **Type clipboard** (superseded where possible: with the clipboard agent the text is
   inserted in one step, and typing uses our own CLDR layout tables to avoid the firmware's
-  AltGr bug; see `docs/clipboard-bridge.md`, "Inserting text"): `POST /api/hid/print` with the target's keymap, on `Cmd/Ctrl+Shift+V`
+  AltGr bug, and stops with an error if the connection drops; see `docs/clipboard-bridge.md`,
+  "Inserting text"): `POST /api/hid/print` with the target's keymap, on `Cmd/Ctrl+Shift+V`
   (plain paste is forwarded as keys). Confirm before typing multi-line text (newlines
   become Enter, which runs commands in terminals) or text over 1,000 characters; show
   progress and allow cancel. Details:
@@ -318,7 +330,7 @@ Screens (v1):
    just "a port is open". It suggests `192.168.200.1`, the Comet's USB/AP network default.
 2. **Console window**: video, auto-hiding toolbar (special keys, type clipboard, snapshot,
    ATX power/reset, WoL, "Open device settings"), HDMI-signal indicator,
-   **other-viewers count** from `/api/system/clients`, fullscreen.
+   **other-viewers count** from `/api/system/clients` (not possible: 403 for normal sessions), fullscreen.
    - In fullscreen, the toolbar appears when the pointer rests in a thin top strip (about
      350 ms), and input capture pauses while it is shown.
    - Window resizing is locked to the video aspect ratio (no letterbox bars in windowed
@@ -418,27 +430,27 @@ Each item lists what triggers it. Nothing here is planned until it's pulled.
 
 | Item | Trigger / notes |
 |---|---|
-| Drag-and-drop file → MSD flash (`msd/write`, streamed with progress) | First time a file needs to reach the target |
-| OCR copy (Apple Vision; fallback device Tesseract via `GET /api/streamer/snapshot?ocr=1&ocr_langs=…&ocr_left/top/right/bottom=…`. `/api/streamer/ocr` only reports availability and languages) | Remote → local text need. Also offer "copy region as image" (exact). Shape proven by Overlook: drag a rectangle (or click → ~800 px square around the point), Vision `.accurate` with language correction on that crop, result in a selectable sheet with Copy. Live text-region boxes (`.fast`, every ~650 ms) are optional and off by default. Copy frames out only while OCR mode is on. Mind Vision's bottom-left origin. |
+| ~~Drag-and-drop file → MSD flash~~ | Done. With the agent connected, dropped files go to the target's Downloads instead. |
+| ~~OCR copy~~, ~~copy region as image~~ | Done: Capture menu. OCR runs on the Mac (Apple Vision), on the agent's exact screenshot when there is one, else on the device's JPEG. Region copy needs the agent. Not built: live text-region boxes, and the device's own Tesseract as a fallback (`GET /api/streamer/snapshot?ocr=1&ocr_langs=…&ocr_left/top/right/bottom=…`). |
 | Network scan | Manual add proves tedious. Sweep each private /24 plus `192.168.200.0/24` on 443/8443/80/8080 with bounded concurrency, and accept a host only via the §3 fingerprint. mDNS is unproven: Overlook browses `_comet._tcp` and `_kvm._tcp`, but whether the firmware advertises them is unverified (and it ignores the SRV port). |
 | Tailscale discovery | Remote devices on a tailnet. Read peers from `tailscale status --json` (CLI found via PATH or config), then apply the §3 fingerprint. No guessing from hostname, tags or OS; never install anything. |
 | Menu bar item (quick connect, device status) | App used many times a day. No global keyboard monitor (needs Input Monitoring permission and fails silently without it). |
-| Quality presets UI | Changing quality from the app instead of the web UI. Device-wide (§4). Use `streamer.features` to gate controls and `streamer.limits` to clamp them, and re-read the streamer state after writing. |
-| ~~Audio device picker~~ | Done: Video menu → Play audio → Audio output; the choice and the on/off state are saved per device. |
+| ~~Quality presets UI~~ | Done: Panel → Video → Whole device (codec, resolution, frame rate, bitrate, latency, protocol, orientation), applied after a confirmation because it is device-wide (§4). Keyframe interval and JPEG quality only in `cometdesk-cli quality`. |
+| ~~Audio device picker~~ | Done: Panel → Video → Audio output; the choice and the on/off state are saved per device. |
 | Full keyboard grab via [`rdev`](https://github.com/rustdesk-org/rdev) (MIT) `grab`, host-key toggle (Right-Cmd), needs Accessibility permission | Special keys menu proves insufficient |
 | Translate keyboard mode | Layout mismatch hurts in practice. Target layouts from Unicode CLDR keyboard data or xkeyboard-config (permissive), never `keymap.csv`. Dead keys and AltGr need care. |
 | Relative mouse + pointer lock | Depends on U6; needed for games or some BIOSes |
 | Local cursor overlay | Pointer lag noticeable |
 | Microphone, camera passthrough | Concrete use case |
-| H.265 | In progress: codec switching (SDK, CLI, GUI) and frame stats implemented; WebRTC transports concurrently in development; Direct H.265 support unverified on device (U5). |
+| ~~H.265~~ | Done over Direct and Janus. gl-pion cannot carry it, so Pion falls back to Direct (`docs/protocol.md`). |
 | mDNS discovery (`mdns-sd`) | More than a couple of devices |
 | Multiple devices / screen wall | More than one device in daily use |
 | Settings screens (MSD, EDID, HID settings, users/2FA, upgrade, network, VPN, switch/GPIO) | One at a time, only when the web UI becomes the bottleneck for that task |
 | Serial console | Device with serial in use |
 | Windows (Media Foundation) / Linux (VA-API) | A user on that platform |
-| Packaging: `cargo-dist`, macOS signing/notarization | Someone other than the author uses it |
+| ~~Packaging, macOS signing/notarization~~ | Done: `scripts/package-dmg.sh`; a `v*` tag builds the release and bumps the Homebrew cask (`release.yml`). |
 | GL cloud remote connect (`api.glkvm.com`, reverse-engineered) | VPN options prove insufficient |
-| Companion agent on the target for real two-way clipboard sync, carried through the Comet. The serial gadget is absent from the RM1 kernel, so the transport is USB Ethernet (RNDIS) + the Comet's existing NAT, with the agent connecting out to the host. Windows/Linux targets only. Findings and design in `docs/clipboard-bridge.md` §0 | RNDIS enable + target test in §0 pass |
+| ~~Companion agent on the target~~ | Done: `cometdesk-agent`, over USB Ethernet (RNDIS) to a relay on the Comet that the GUI also connects to. Windows/Linux targets only (macOS has no RNDIS driver). See `docs/clipboard-bridge.md`. |
 
 ## 9. Prior art (read for behavior; respect licenses)
 
@@ -459,7 +471,8 @@ They run an **agent on the remote machine**, so they can sync clipboards, inject
 and transfer files. A KVM only sees HDMI out and acts as a USB keyboard/mouse; nothing
 runs on the target. So: forward Cmd/Ctrl+C/V as keys (copy/paste works *within* the
 target), replace local → remote clipboard sync with **type clipboard**, remote → local
-with **OCR copy** (backlog), and file transfer with **MSD drag-and-drop** (backlog).
+with **OCR copy**, and file transfer with **MSD drag-and-drop**. Our own optional agent adds the
+real versions of all three.
 
 ## 10. Findings from Overlook (reviewed 2026-10-28, commit `c3f2f24`)
 

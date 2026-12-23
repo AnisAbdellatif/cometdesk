@@ -15,14 +15,32 @@ file transfer. macOS (Apple Silicon) first.
 | `crates/cometdesk-cli` | Command-line tool |
 | `apps/cometdesk-gui` | The desktop console |
 | `apps/cometdesk-agent` | Target-side agent (clipboard, info, update) |
-| `bridge/` | KVM-side bridge (Python) |
+| `crates/cometdesk-mock` | Fake device for tests and for trying the app without hardware |
+| `bridge/` | KVM-side relay (Python) and the target installers |
+| `scripts/`, `tools/` | Build, packaging and code generation; GUI automation and benchmarks |
+
+## Install
+
+```sh
+brew install --cask anisabdellatif/tap/cometdesk
+```
+
+or take the signed, notarized dmg from the
+[releases](https://github.com/AnisAbdellatif/cometdesk/releases) (Apple Silicon, macOS 12+).
+The agent for clipboard sync and file transfer is optional; the console installs it on a Windows
+or Linux target from *Panel → Target → Clipboard*. Developed on a GL-RM1 with
+firmware V1.10.1; the bridge setup also handles V1.10.3.
 
 ## Build
 
 ```sh
 cargo build --release --workspace
-cargo run -p cometdesk-gui
+cargo run -p cometdesk-gui       # signs the binary first, so the Keychain trusts it (scripts/sign-run.sh)
+scripts/package-dmg.sh           # app bundle + dmg in dist/, with the Linux agents
 ```
+
+The GUI, the CLI and `cometdesk-view` are built and tested on macOS only; the SDK, the protocol, the
+agent and the mock also build on Linux, the agent on Windows too.
 
 Verify:
 
@@ -38,6 +56,10 @@ Try it without a device: `cargo run -p cometdesk-mock -- --atx` starts a mock GL
 - [PLAN.md](PLAN.md): goals and decisions
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): data flow
 - [docs/protocol.md](docs/protocol.md): device protocol
+- [docs/clipboard-bridge.md](docs/clipboard-bridge.md): the agent, its relay on the Comet, and their protocol
+- [docs/automation.md](docs/automation.md): driving the GUI from scripts
+- [bench/results.md](bench/results.md): power and latency measurements
+- [PRODUCT.md](PRODUCT.md), [DESIGN.md](DESIGN.md): product and visual design
 
 ## License
 

@@ -20,6 +20,6 @@ opt-level = 2
 overflow-checks = false
 
 # str0m with two hooks for FlexFEC-03: FEC packets are delivered as raw packets, and
-# recovered media packets can be injected. See vendor/str0m/CometDesk.md.
+# recovered media packets can be injected. See vendor/str0m/COMETDESK.md.
 [patch.crates-io]
 str0m = { path = "vendor/str0m" }

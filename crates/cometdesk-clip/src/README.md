@@ -4,8 +4,8 @@
 - `protocol.rs` — Public data types (`Hello`, `Info`, `Listing`, `PowerAction`, `Policy`, `PastePref`, `Purpose`).
 - `wire.rs` — Postcard wire `Msg`, caller-facing `Event`, Noise state, and frame helpers.
 - `endpoint/` — Sans-IO `Endpoint` state machine (`handshake`, `send_loop`, `recv_loop`).
-- `content.rs` — Clipboard `Content` representation, PNG encoding, and echo deduplication (`Dedup`).
+- `content.rs` — Clipboard `Content` representation, PNG encoding, image size limit, and echo deduplication (`Dedup`).
 - `pairing.rs` — 32-byte `Secret` generation and 52-char base32 pairing code encoding.
-- `receive.rs` — `FileReceiver` for saving incoming transfers and staging clipboard files.
+- `receive.rs` — `FileReceiver` for saving incoming transfers and staging clipboard files (one folder per file, copied folders put together per batch).
 - `send.rs` — `FileSender` chunked file streamer and directory tree expansion (`expand`).
 - `tests/` — Unit and round-trip tests for the protocol and file transfers.

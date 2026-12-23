@@ -35,7 +35,7 @@ A native Rust/VideoToolbox client with zero-copy decode (IOSurface to Metal to w
 
 ## Evidence on Hand
 
-PLAN.md (architecture and decisions), docs/protocol.md (captured protocol notes and CPU measurements), docs/clipboard-bridge.md, docs/automation.md, dist/CometDesk-0.1.0-arm64.dmg, apps/cometdesk-gui/assets/logo-256.png. No testimonials, customers or published benchmarks exist; do not invent them.
+PLAN.md (architecture and decisions), docs/protocol.md (captured protocol notes and CPU measurements), docs/clipboard-bridge.md, docs/automation.md, bench/results.md, the signed dmg on the GitHub releases page, apps/cometdesk-gui/assets/logo-256.png. No testimonials, customers or published benchmarks exist; do not invent them.
 
 ## Product Principles
 

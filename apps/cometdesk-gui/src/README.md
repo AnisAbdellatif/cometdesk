@@ -12,7 +12,7 @@
 - `media.rs`: GUI wrapper around `cometdesk-media` video sources and VideoToolbox decoding.
 - `ocr.rs`: macOS Vision framework OCR (`VNRecognizeTextRequest`) for screen text copy.
 - `setup.rs`: First-run and target-agent setup wizard helpers.
-- `store.rs`: Persistent JSON store and macOS Keychain credential storage.
+- `store.rs`: Persistent JSON store (sets an unreadable `devices.json` aside) and macOS Keychain credential storage.
 - `sysnotify.rs`: macOS user notification helper.
 - `theme/`: Colours, fonts, icons, and custom egui widgets.
 - `touchid.rs`: macOS LocalAuthentication (Touch ID / Apple Watch) gate for sensitive actions.

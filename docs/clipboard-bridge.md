@@ -6,6 +6,11 @@ serial path in §1–§2 is not possible on this hardware; the transport is now 
 Ethernet (RNDIS) + NAT.** §3–§6 (agent, protocol, security) still apply, except that
 the transport is TCP instead of a serial line.
 
+**What runs today (0.1.3, protocol v8)**: the agent connects to the relay on the Comet over RNDIS,
+the GUI connects to the same relay through nginx, and Noise runs end to end between them. The NAT
+path in §0 was only tried by hand; the serial path and the FunctionFS ideas were not built. The dated sections are a record
+of how it got here; the "Implemented" and "protocol v2/v7/v8" sections describe the code.
+
 ## 0. On-device findings (2026-10-28)
 
 Read-only checks over SSH (`root@192.168.8.174`, Buildroot, sysvinit, `/etc` on a
@@ -140,7 +145,10 @@ target: cometdesk-agent ──USB link──▶ cometdesk-bridge (on Comet) ◀�
   `GET /cometdesk-bridge/status` (version, agent connected, link type) so the GUI can detect
   whether the bridge is installed and current.
 
-**Install / update / remove from the GUI** ("Enable clipboard bridge"):
+**Install / update / remove from the GUI** ("Enable clipboard bridge"). As built, it does not use SSH:
+the GUI (*Panel → Target → Clipboard*) and `cometdesk-cli bridge setup` copy the files through the
+Comet's web terminal with the normal login and run `bridge/setup.sh`, which installs, updates or
+repairs; `bridge/remove.sh` undoes it. The original plan was:
 - Over SSH, with the user's key or password, entered once and not stored unless asked.
 - Copies the binary, extra, init script and OTG override, restarts `S50kvmd-otg`
   (warn: USB re-enumerates) and `S99kvmd-nginx`. Idempotent and versioned.
@@ -157,7 +165,7 @@ target: cometdesk-agent ──USB link──▶ cometdesk-bridge (on Comet) ◀�
 
 ### Prototype results (2026-10-28, `bridge/`)
 
-Installed with `bridge/install.sh` (removed by `bridge/uninstall.sh`):
+Installed with what is now `bridge/setup.sh` (removed by `bridge/remove.sh`):
 - `cometdesk_bridge.py` (Python/aiohttp, run by `/etc/init.d/S99cometdesk-bridge`);
 - the kvmd extra `cometdesk-bridge`;
 - `udhcpd` with no router or DNS;
@@ -180,6 +188,15 @@ Installed with `bridge/install.sh` (removed by `bridge/uninstall.sh`):
   foreign `udhcpd` (TERM then KILL) and runs its own in the foreground under its own
   pidfile, because `start-stop-daemon --exec` can't tell BusyBox applets apart.
 
+### Firmware V1.10.3 (2026-12-08)
+
+- Its USB camera function and RNDIS both link `os_desc/b.1`, so `kvmd-otg` stops with
+  `FileExistsError` and the target loses keyboard and mouse. Our override turns the camera off.
+- `kvmd-otg stop` aborts when the gadget is not bound and leaves half of it behind, which breaks the
+  next start. When `usb0` does not appear, `setup.sh` removes that leftover gadget and starts again.
+- At boot `kvmd-otg` may create `usb0` after our init script ran, so the script keeps trying for
+  2 minutes.
+
 ### Implemented: agent, protocol and GUI (2026-10-28)
 
 What exists:
@@ -188,9 +205,9 @@ What exists:
 |---|---|---|
 | Protocol | `crates/cometdesk-clip` | Sans-IO. Framing: `u32` BE length + one Noise message. Noise `NNpsk0_25519_ChaChaPoly_BLAKE2s`, prologue `cometdesk-clip v1`, PSK = 32-byte pairing secret; GUI is the initiator. Messages (postcard): `Hello{protocol, os, name, version}`, `Policy{agent_may_send}` (GUI → agent), `Start{id, kind, len, sha256}` + `Chunk`s (60 KiB) for text or PNG up to 16 MiB, `Ping`/`Pong`. `Dedup` suppresses echoes by a content key (text with normalized line endings; image pixels, not PNG bytes). Pairing code: 52 lowercase base32 chars. 12 unit tests. |
 | Relay v0.2 | `bridge/cometdesk_bridge.py` | Session rule: when either side connects or drops, a counterpart paired with the old connection is closed and stale bytes are dropped; a side still waiting for its first partner keeps its buffer (the GUI's handshake). `bridge/selftest.py` checks 4 scenarios on the device. |
-| Agent | `apps/cometdesk-agent` | `pair <code>` (secret in `~/.config/cometdesk-agent/pairing`, mode 0600; `%APPDATA%` on Windows), `run [--relay HOST:PORT]`, `unpair`. Blocking std, one clipboard thread owning `arboard` (X11/Wayland selection owners must stay alive). Polls: text every 0.5 s, images every 2 s when there is no text; on Windows only when `GetClipboardSequenceNumber` changes. Sends only what changes while connected, and only if the GUI's policy allows. Reconnects with backoff; drops a session silent for 45 s. |
+| Agent | `apps/cometdesk-agent` | `pair <code>` (secret in `~/.config/cometdesk-agent/pairing`, mode 0600; `%APPDATA%` on Windows), `run [--relay HOST:PORT]`, `unpair`. Blocking std, one clipboard thread owning `arboard` (X11/Wayland selection owners must stay alive). Polls: text every 0.5 s, images every 2 s when there is no text; on Windows only when `GetClipboardSequenceNumber` changes. Sends only what changes while connected, and only if the GUI's policy allows. Reconnects with backoff; drops a session silent for 45 s. While no GUI has answered, the relay is silent too, so the agent reconnects every 5 minutes in case the link died. Images over 16.7 million pixels (`MAX_ITEM`) are not sent; either side only logs it. |
 | SDK | `crates/cometdesk/src/api/bridge.rs` | `Session::bridge_status()` (`None` = not installed), `BRIDGE_WS`. |
-| GUI | `apps/cometdesk-gui/src/clipsync.rs`, toolbar in `console.rs` | "Clipboard" menu: status, *Pair agent…* (dialog shows `cometdesk-agent pair <code>` and can type it on the target), direction (both / only to target / only from target, saved per device), Pause, *Pair again*, *Forget pairing*. Secret in the Keychain (`clipboard-bridge:<user>@<host>`). Watches `NSPasteboard.changeCount`; never sends content flagged `org.nspasteboard.ConcealedType`/`TransientType`. Uses `/cometdesk-bridge/status` to tell "no agent" from "agent not answering" (resets after 15 s). "Type clipboard" stays as the no-agent fallback. |
+| GUI | `apps/cometdesk-gui/src/clipsync/`, Clipboard card in `console/clip.rs` | Card in the panel's Target tab: status of the Comet and the target, *Set up the target…* (shows the install command with the pairing code and can type it on the target), direction (*Both ways* / *To target* / *From target*, saved per device), *Pause sync*, *Set up the target again…*, *Forget pairing*. Secret in the Keychain (`clipboard-bridge:<user>@<host>`). Watches `NSPasteboard.changeCount`; never sends content flagged `org.nspasteboard.ConcealedType`/`TransientType`. Uses `/cometdesk-bridge/status` to tell "no agent" from "agent not answering" (resets after 15 s). "Type clipboard" stays as the no-agent fallback. |
 
 Building the Linux agent on a Mac with no C toolchain:
 `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --release -p cometdesk-agent --target x86_64-unknown-linux-musl`
@@ -205,15 +222,18 @@ enables `ring/std` unconditionally, which pulls in ring's C code.
 - Mac → laptop image (320×200 PNG, ~68 KB) in the same session;
 - no echo in either direction (including the image read back by the agent).
 
-Not verified yet:
-- the Windows agent: it compiles for `x86_64-pc-windows-msvc` but hasn't been linked or run;
+Not verified as of 2026-10-28 (later changes noted):
+- the Windows agent: it compiles for `x86_64-pc-windows-msvc` but hasn't been linked or run (CI now
+  runs clippy on it on Windows);
 - which session type the laptop ran (X11 or Wayland); GNOME on Wayland lacks data-control and
   falls back to XWayland;
 - concealed-content detection on the agent side (Linux `x-kde-passwordManagerHint`,
-  Windows `ExcludeClipboardContentFromMonitorProcessing`): only the Mac side checks today;
+  Windows `ExcludeClipboardContentFromMonitorProcessing`): now checked by the agent on both, the
+  Windows part not tested;
 - remote paths (checklist above);
 - surviving a Comet reboot;
-- agent autostart and distribution (virtual-drive delivery);
+- agent autostart and distribution: done differently, the relay serves `bridge/target/install.sh` and
+  `install.ps1` plus the agent programs on the USB link;
 - a Rust relay.
 
 **Upstream asks** (would remove the SSH install step): ship the kernel with
@@ -243,10 +263,11 @@ Without an agent (or for longer text) the GUI still types, but with its own engi
 as Left Ctrl + Right Alt. Windows reads that as AltGr; Linux and macOS read a Ctrl
 shortcut, so `| @ \ [ ] { } ~ €` on German and similar layouts never arrive.
 `cometdesk::layout` types from Unicode CLDR release-43 keyboard tables (`scripts/gen-layouts.py`
-generates `layout/data.rs`; Unicode License v3): AltGr is Right Alt alone (Option on macOS
+generates `layout/data/`; Unicode License v3): AltGr is Right Alt alone (Option on macOS
 targets), dead-key characters get a following Space, composed ones (`â`) both strokes.
 Windows tables serve Linux too; BIOS always gets US. Characters the layout can't type are
-skipped and reported. Keymaps we have no table for fall back to `hid/print`.
+skipped and reported. Keymaps we have no table for fall back to `hid/print`. If the connection drops
+while our engine types, it stops and says that the text on the target is incomplete.
 
 ### Telemetry, session actions, files, notifications (protocol v7, 2026-10-29)
 All carried by the same Noise session; `PROTOCOL` was 7 here (now 8, below).
@@ -262,16 +283,18 @@ All carried by the same Noise session; `PROTOCOL` was 7 here (now 8, below).
   by `FileResult{id, Ok(path) | Err}`; `FileCancel` from either side. Both directions.
   The receiver (`cometdesk_clip::FileReceiver`) sanitizes the name, writes a `.part` file and
   renames after the hash matches. `Purpose::Save` goes to Downloads (GUI → agent only);
-  `Purpose::Clipboard` goes to a staging folder (`<tmp>/cometdesk-clip/<nonce>-<id>/`, removed
+  `Purpose::Clipboard` goes to a private staging folder (`$XDG_RUNTIME_DIR/cometdesk-clip/<nonce>-<id>/` on Linux,
+  a per-user folder elsewhere; removed
   after 24 h), and `FilesReady{ids}` makes the receiver put the batch on its clipboard
-  (`Content::Files`). Copied files are sent automatically only up to 64 files / 64 MiB in
-  total and never folders; the rest says so and points to "Send file". Dropping files on the
+  (`Content::Files`). Copied files are sent automatically only up to a limit (v8: 512 files,
+  64 MiB in total); the rest says so and points to "Send file". Dropping files on the
   window or "Send file" streams them to Downloads when the agent is connected (otherwise
   the drop still goes to the MSD upload).
 - **Region copy**: "Copy region as image" crops the agent's exact screenshot of the main
   monitor to the rectangle dragged on the video. Assumes the KVM shows the main monitor.
 - **Notifications**: `Notify{title, body}` agent → GUI. `cometdesk-agent notify <title> [body]`
-  hands a message to the running agent over the loopback instance port (rate limited:
+  hands a message to the running agent over its instance socket (a unix socket in
+  `$XDG_RUNTIME_DIR`; on Windows a loopback port with a token file) (rate limited:
   burst of 5, one more per 2 s); the agent also notifies at 15 % battery when unplugged. The
   GUI shows a toast while focused and a macOS notification (via `osascript`, texts passed as
   arguments) otherwise.
@@ -282,8 +305,10 @@ as "outdated" (`Error::Version(0)`). Reinstall the agent once; later updates are
 
 - **Folders in clipboard files**: copied folders go as their files, named `folder/sub/file`
   (`cometdesk_clip::expand`, links not followed, depth 16). The receiver sanitizes every
-  component, stages the files of one folder together and puts the folder itself on the
-  clipboard. Limits: 512 files, 64 MiB in total. Empty folders are lost.
+  component and stages every file in its own folder. When the batch is complete it puts each
+  copied folder together from that batch's files only, and puts the folder itself on the
+  clipboard; folders with the same name from different copies do not mix (two in one
+  selection still do). Limits: 512 files, 64 MiB in total. Empty folders are lost.
 - **Volume**: `Info.volume` (percent, muted) and `SetVolume{id, level, mute}` → `Ack`.
   Linux `pactl`, else `wpctl`, else `amixer`; Windows `IAudioEndpointVolume` (default render
   endpoint); macOS `osascript`. Target menu: slider (sent on release) and Mute.
@@ -301,7 +326,7 @@ as "outdated" (`Error::Version(0)`). Reinstall the agent once; later updates are
 - **Agent update**: `Purpose::Update` streams a new agent program (up to 256 MiB) to the
   agent, which stages it, runs it with `--version`, swaps it in (Unix: rename over the
   program; Windows: the running one is renamed to `.old`), answers `FileResult` and restarts
-  itself (`COMETDESK_AGENT_RESTARTED` makes the successor wait for the instance port). The
+  itself (`COMETDESK_AGENT_RESTARTED` makes the successor wait for the instance lock). The
   GUI sends the program from `agents/` (`setup::agent_binary`, by the hello's `os` and `arch`)
   when the agent's protocol is older, or the same with an older `version`: **bump the crate
   version to roll out a change**. One attempt per agent version per run of the GUI.
