@@ -9,7 +9,7 @@ base64 = "0.22.1"
 bytes = "1.12.1"
 cpal = "0.18.2"
 futures-util = "0.3.34"
-cometdesk = { version = "0.1.0", path = "../cometdesk" }
+cometdesk = { version = "0.2.0", path = "../cometdesk" }
 opus-decoder = "0.1.1"
 serde_json = "1.0.154"
 str0m = { version = "0.24.1", default-features = false, features = ["rust-crypto"] }

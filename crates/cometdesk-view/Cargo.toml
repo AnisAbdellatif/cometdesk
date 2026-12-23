@@ -6,8 +6,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-cometdesk = { version = "0.1.0", path = "../cometdesk" }
-cometdesk-media = { version = "0.1.0", path = "../cometdesk-media" }
+cometdesk = { version = "0.2.0", path = "../cometdesk" }
+cometdesk-media = { version = "0.2.0", path = "../cometdesk-media" }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["sync"] }
 tracing = "0.1.44"

@@ -12,10 +12,10 @@ egui = { git = "https://github.com/emilk/egui", rev = "fc9d66dda742d722eedaa8684
 egui-wgpu = { git = "https://github.com/emilk/egui", rev = "fc9d66dda742d722eedaa8684d23f86369cf8e5f", version = "0.37.0", default-features = false, features = ["macos-window-resize-jitter-fix"] }
 egui-winit = { git = "https://github.com/emilk/egui", rev = "fc9d66dda742d722eedaa8684d23f86369cf8e5f", version = "0.37.0" }
 futures-util = "0.3.34"
-cometdesk = { version = "0.1.0", path = "../../crates/cometdesk" }
-cometdesk-clip = { version = "0.1.0", path = "../../crates/cometdesk-clip" }
-cometdesk-media = { version = "0.1.0", path = "../../crates/cometdesk-media" }
-cometdesk-view = { version = "0.1.0", path = "../../crates/cometdesk-view" }
+cometdesk = { version = "0.2.0", path = "../../crates/cometdesk" }
+cometdesk-clip = { version = "0.2.0", path = "../../crates/cometdesk-clip" }
+cometdesk-media = { version = "0.2.0", path = "../../crates/cometdesk-media" }
+cometdesk-view = { version = "0.2.0", path = "../../crates/cometdesk-view" }
 keyring = "4.2.0"
 open = "5.4.5"
 png = "0.18.1"
