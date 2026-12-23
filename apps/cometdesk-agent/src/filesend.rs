@@ -58,19 +58,25 @@ impl Outbox {
         self.next(ep);
     }
 
-    /// Queues a file the GUI asked for.
-    pub fn fetch(&mut self, ep: &mut Endpoint, path: PathBuf) {
+    /// Offers a file the GUI asked for, or queues it behind the one in flight.
+    pub fn fetch(&mut self, ep: &mut Endpoint, path: PathBuf) -> Result<(), String> {
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("file")
             .to_owned();
-        self.queue.push_back(Job {
-            path,
-            name,
-            purpose: Purpose::Save,
-        });
-        self.next(ep);
+        if self.active.is_some() {
+            self.queue.push_back(Job {
+                path,
+                name,
+                purpose: Purpose::Save,
+            });
+            return Ok(());
+        }
+        let s = FileSender::start(ep, &path, &name, Purpose::Save).map_err(|e| e.to_string())?;
+        self.active = Some((s, Purpose::Save));
+        self.waiting = false;
+        Ok(())
     }
 
     /// Whether [`Outbox::pump`] has something to do, so the caller should poll quickly.
@@ -111,6 +117,9 @@ impl Outbox {
                     log!("cannot send {}: {e}", job.path.display());
                     if job.purpose == Purpose::Clipboard {
                         self.drop_clipboard(ep);
+                    } else {
+                        // No offer was made, so nothing else tells the user.
+                        let _ = ep.send_notify("File not sent", &format!("{}: {e}", job.name));
                     }
                 }
             }

@@ -169,9 +169,6 @@ impl HidSender {
     pub fn button(&self, button: MouseButton, pressed: bool) {
         self.send(HidCommand::Button { button, pressed });
     }
-    pub fn move_abs(&self, x: i16, y: i16) {
-        self.send(HidCommand::MoveAbs { x, y });
-    }
     pub fn wheel(&self, dx: i8, dy: i8) {
         self.send(HidCommand::Wheel { dx, dy });
     }

@@ -226,6 +226,7 @@ impl Console {
             && now - *t >= NOTICE_TIME
         {
             self.notice = None;
+            let _ = self.proxy.send_event(UserEvent::Refresh);
         }
         let mut next = self.notice.as_ref().map(|(_, t)| *t + NOTICE_TIME);
         if let Some(since) = self.hidden_since

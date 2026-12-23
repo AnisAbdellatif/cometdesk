@@ -23,8 +23,10 @@ impl Console {
             Err(e) => return self.notify(format!("Cannot read the clipboard: {e}")),
         };
         // The user may still hold Cmd+Shift from the shortcut; those must not reach the target
-        // together with the typed text.
+        // together with the typed text. They stay tracked for the next shortcut.
+        let mods = self.mods;
         self.release_all();
+        self.mods = mods;
         let locked = self.last_session == Some(SessionState::Locked);
         let reason = actions::confirm_reason(&text).or_else(|| {
             locked.then(|| "been aimed at a locked target: it goes to the lock screen".to_string())

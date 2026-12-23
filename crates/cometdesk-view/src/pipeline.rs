@@ -140,10 +140,6 @@ impl FramePipeline {
         }
     }
 
-    pub fn is_visible(&self) -> bool {
-        self.shared.visible.load(Ordering::Acquire)
-    }
-
     /// Decoded frames that were replaced before the UI took them.
     pub fn replaced(&self) -> u64 {
         self.shared.replaced.load(Ordering::Relaxed)

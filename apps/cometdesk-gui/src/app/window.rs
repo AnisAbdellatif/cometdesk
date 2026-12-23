@@ -11,6 +11,10 @@ use crate::actions::Shortcut;
 use crate::console::{Console, ConsoleAction};
 use crate::store::SavedDevice;
 
+/// Repaint interval of an animation while the window is hidden: drawing is not held back by
+/// the display then, and would keep a CPU core busy.
+const HIDDEN_REPAINT: Duration = Duration::from_millis(250);
+
 impl App {
     fn pixels_per_point(&self) -> f32 {
         self.egui_ctx.pixels_per_point()
@@ -134,7 +138,9 @@ impl App {
             });
             state.handle_platform_output(window, std::mem::take(&mut output.platform_output));
             if let Some(vp) = output.viewport_output.get(&egui::ViewportId::ROOT) {
-                if vp.repaint_delay.is_zero() {
+                if self.occluded && vp.repaint_delay < HIDDEN_REPAINT {
+                    self.egui_repaint_at = Some(Instant::now() + HIDDEN_REPAINT);
+                } else if vp.repaint_delay.is_zero() {
                     self.egui_dirty = true;
                     window.request_redraw();
                 } else if vp.repaint_delay < Duration::from_secs(3600) {

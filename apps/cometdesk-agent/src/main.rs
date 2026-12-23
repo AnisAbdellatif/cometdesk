@@ -79,7 +79,10 @@ pub(crate) fn log_line(msg: &str) {
                 let _ = writeln!(f, "{line}");
             }
         }
-        None => eprintln!("{line}"),
+        // Not `eprintln!`, which panics when stderr is a file on a full disk.
+        None => {
+            let _ = writeln!(std::io::stderr(), "{line}");
+        }
     }
 }
 

@@ -20,6 +20,7 @@ impl<S: Fn(BridgeState), W: Fn() + Send + Sync> Run<'_, S, W> {
         settings: &watch::Receiver<Settings>,
     ) -> Option<End> {
         tracing::info!(agent = %peer.name, os = %peer.os, "clipboard bridge connected");
+        self.memory.hung_up = false;
         (self.set)(BridgeState::Connected(peer.clone(), Info::default()));
         if let Err(e) = self.ep.set_policy(settings.borrow().policy()) {
             return Some(End::Lost(e.to_string(), true));
@@ -93,6 +94,8 @@ impl<S: Fn(BridgeState), W: Fn() + Send + Sync> Run<'_, S, W> {
             self.local.forget();
         } else if let Err(e) = self.ep.send_clip(&content) {
             tracing::warn!(%e, "cannot send clipboard item");
+            let _ = (self.notes).send(Note::Info(format!("Clipboard not sent: {e}")));
+            (self.wake)();
             self.local.forget();
         }
     }

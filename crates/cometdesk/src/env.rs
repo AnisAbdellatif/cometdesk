@@ -55,11 +55,6 @@ pub fn load_dotenv() -> Option<PathBuf> {
     }
 }
 
-pub fn load_file(path: &Path) -> std::io::Result<()> {
-    set_vars(&read_trusted(path)?);
-    Ok(())
-}
-
 fn set_vars(text: &str) {
     for (key, value) in parse(text) {
         if std::env::var_os(&key).is_none() {

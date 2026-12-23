@@ -283,8 +283,8 @@ All carried by the same Noise session; `PROTOCOL` was 7 here (now 8, below).
   `CPU · RAM` and turns amber when the session is locked.
 - **Session actions**: `Power{id, action}` (lock, sleep, log off, restart, shut down) answered
   by `Ack{id, result}`. Run through `loginctl`/`systemctl`, `rundll32`/`shutdown.exe`,
-  `pmset`/`osascript`. `Ack` also answers `SetLayout{id, layout}` (GNOME `gsettings` current
-  source, else `setxkbmap` reorder; Windows `WM_INPUTLANGCHANGEREQUEST`; not on macOS).
+  `pmset`/`osascript`. `Ack` also answers `SetLayout{id, layout}` (`setxkbmap`
+  reorder, an error on GNOME, which lets only the user switch; Windows `WM_INPUTLANGCHANGEREQUEST`; not on macOS).
 - **Files**: `FileOffer{id, name, size, purpose}` → `FileData`* → `FileEnd{sha256}`, answered
   by `FileResult{id, Ok(path) | Err}`; `FileCancel` from either side. Both directions.
   The receiver (`cometdesk_clip::FileReceiver`) sanitizes the name, writes a `.part` file and

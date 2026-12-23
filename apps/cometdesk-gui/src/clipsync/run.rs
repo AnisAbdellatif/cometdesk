@@ -219,6 +219,15 @@ pub(super) async fn run(
                             last_rx = Instant::now();
                             b
                         }
+                        // An agent that cannot read our first message hangs up. So does a dead
+                        // connection of a target that restarted, but not twice in a row.
+                        Some(Ok(Message::Close(Some(f)))) if !up
+                            && u16::from(f.code) == 4001
+                            && f.reason.as_str() == "peer disconnected"
+                            && std::mem::replace(&mut state.memory.hung_up, true) =>
+                        {
+                            return End::Mismatch;
+                        }
                         Some(Ok(Message::Close(_))) | None => {
                             return End::Lost("relay closed the session".into(), up)
                         }

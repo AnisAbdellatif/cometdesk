@@ -14,10 +14,9 @@ pub fn run(action: PowerAction) -> Result<(), String> {
     let mut cmd = Command::new(program);
     cmd.args(args);
     #[cfg(all(unix, not(target_os = "macos")))]
-    if action == PowerAction::Logoff {
-        // The agent runs inside the session it ends.
-        let id = std::env::var("XDG_SESSION_ID").map_err(|_| "no XDG_SESSION_ID".to_string())?;
-        cmd.arg(id);
+    if matches!(action, PowerAction::Lock | PowerAction::Logoff) {
+        // Some desktops start programs outside the session; `auto` is then the graphical one.
+        cmd.arg(std::env::var("XDG_SESSION_ID").unwrap_or_else(|_| "auto".into()));
     }
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000); // no console

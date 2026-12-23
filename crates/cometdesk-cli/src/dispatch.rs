@@ -236,6 +236,14 @@ pub(crate) fn view(
         mapper: InputMapper::new(keys, scroll),
         title: format!("cometdesk {}", session.host()),
         render,
+        // The device turns WebRTC video itself.
+        rotation: match transport {
+            Transport::Direct => (config.orientation)
+                .and_then(Orientation::from_degrees)
+                .unwrap_or_default()
+                .degrees(),
+            _ => 0,
+        },
         bench,
     };
     let result = viewer::run(parts);

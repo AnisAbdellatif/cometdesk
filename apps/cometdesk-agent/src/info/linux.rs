@@ -160,18 +160,13 @@ fn keyboards() -> (Option<String>, Vec<String>) {
     (all.first().cloned(), all)
 }
 
-/// GNOME: select the matching source. Anything else: put the layout first in X's list.
+/// Puts the layout first in X's list. GNOME ignores that, and offers no way to switch.
 pub fn set_layout(layout: &str) -> Result<(), String> {
     let spec = layout.strip_prefix("xkb:").ok_or("not an xkb layout")?;
     let src = "org.gnome.desktop.input-sources";
-    if let Some(text) = run("gsettings", &["get", src, "sources"]) {
-        let pos = text
-            .split(['(', ')'])
-            .filter(|e| e.contains('\''))
-            .position(|e| e.contains(&format!("'{spec}'")));
-        if let Some(i) = pos {
-            return exec("gsettings", &["set", src, "current", &i.to_string()]);
-        }
+    let sources = run("gsettings", &["get", src, "sources"]).unwrap_or_default();
+    if sources.contains(&format!("'{spec}'")) {
+        return Err("GNOME lets only the user switch: press Super+Space on the target".into());
     }
     let (_, all) = keyboards();
     let mut order: Vec<&str> = all.iter().map(String::as_str).collect();
@@ -214,7 +209,7 @@ fn exec(cmd: &str, args: &[&str]) -> Result<(), String> {
 
 /// logind's `LockedHint`, which GNOME, KDE and others keep up to date.
 fn session() -> SessionState {
-    let id = std::env::var("XDG_SESSION_ID").unwrap_or_else(|_| "self".into());
+    let id = std::env::var("XDG_SESSION_ID").unwrap_or_else(|_| "auto".into());
     match run(
         "loginctl",
         &["show-session", &id, "-p", "LockedHint", "--value"],

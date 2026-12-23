@@ -246,6 +246,12 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 // egui gets every release, or a drag it started would never end.
                 if to_target && pressed {
+                    // It never sees this press either, so a text field in use would keep the
+                    // keyboard and swallow what the user now types for the target.
+                    if let Some(id) = self.egui_ctx.memory(|m| m.focused()) {
+                        self.egui_ctx.memory_mut(|m| m.surrender_focus(id));
+                        self.request_redraw();
+                    }
                     return;
                 }
             }

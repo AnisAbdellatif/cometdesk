@@ -239,8 +239,7 @@ pub(crate) fn session(
                                 // Once we said yes, the GUI waits for this file.
                                 std::fs::File::open(&path).map_err(|e| e.to_string())?;
                                 log!("the GUI fetches {}", path.display());
-                                outbox.fetch(&mut ep, path);
-                                Ok(())
+                                outbox.fetch(&mut ep, path)
                             });
                             ep.send_ack(id, result)
                                 .map_err(|e| SessionEnd::Lost(e.to_string(), true))?;
@@ -328,7 +327,6 @@ pub(crate) fn session(
                     .map_err(|e| lost(std::io::Error::other(e), true))?;
             }
             battery_low = low;
-            log!("target info: {i:?}");
             ep.send_info(&i)
                 .map_err(|e| lost(std::io::Error::other(e), true))?;
         }

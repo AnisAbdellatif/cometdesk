@@ -229,14 +229,12 @@ pub fn cleanup() {
 /// Starts `exe` with `args` and ends this process.
 pub fn restart(exe: &Path, args: &[String]) -> ! {
     let mut cmd = Command::new(exe);
-    cmd.args(args)
-        .env(RESTARTED, "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    cmd.args(args).env(RESTARTED, "1").stdin(Stdio::null());
+    // On Unix the log file is this process's stdout and stderr: the new one keeps them.
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
         // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
         cmd.creation_flags(0x0000_0008 | 0x0000_0200);
     }

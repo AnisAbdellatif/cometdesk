@@ -17,7 +17,6 @@ use std::time::{Duration, Instant};
 pub const EV_KEY: u8 = 1;
 pub const EV_MOUSE_BUTTON: u8 = 2;
 pub const EV_MOUSE_MOVE: u8 = 3;
-pub const EV_MOUSE_RELATIVE: u8 = 4;
 pub const EV_MOUSE_WHEEL: u8 = 5;
 
 const FLAG_PRESSED: u8 = 0b01;

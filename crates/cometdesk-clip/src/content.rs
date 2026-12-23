@@ -55,6 +55,13 @@ impl Content {
                 for p in paths {
                     h.update(p.as_os_str().as_encoded_bytes());
                     h.update(b"\0");
+                    // An edited file copied again is new. Only on Windows, where the clipboard
+                    // is read after a change: elsewhere every save would look like a copy.
+                    if cfg!(windows)
+                        && let Ok(m) = std::fs::metadata(p)
+                    {
+                        h.update(format!("{} {:?}", m.len(), m.modified().ok()));
+                    }
                 }
             }
         }

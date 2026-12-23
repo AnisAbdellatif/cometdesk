@@ -38,6 +38,8 @@ pub struct ViewerParts {
     pub mapper: InputMapper,
     pub title: String,
     pub render: RenderPath,
+    /// Clockwise degrees to turn the picture by.
+    pub rotation: i32,
     /// Measure for this long (after a 3 s warm-up), print the result and exit.
     pub bench: Option<Duration>,
 }
@@ -65,6 +67,7 @@ pub fn run(parts: ViewerParts) -> Result<()> {
         scale_factor: 1.0,
         stats: ViewStats::new(),
         render: parts.render,
+        rotation: parts.rotation,
         bench: parts.bench.map(Bench::new),
     };
     event_loop.run_app(&mut app)?;
@@ -116,6 +119,7 @@ struct App {
     scale_factor: f64,
     stats: ViewStats,
     render: RenderPath,
+    rotation: i32,
     bench: Option<Bench>,
 }
 
@@ -150,7 +154,7 @@ impl App {
         if !renderer.set_frame(&decoded.frame) {
             return None;
         }
-        let video = (decoded.frame.width() as u32, decoded.frame.height() as u32);
+        let video = renderer.video_size()?;
         let surface = renderer.surface_size();
         self.mapper.set_layout(surface, video);
         self.draw();
@@ -232,7 +236,10 @@ impl ApplicationHandler<UserEvent> for App {
         };
         self.scale_factor = window.scale_factor();
         match pollster::block_on(Renderer::new(window.clone(), self.render)) {
-            Ok(r) => self.renderer = Some(r),
+            Ok(mut r) => {
+                r.set_rotation(self.rotation);
+                self.renderer = Some(r);
+            }
             Err(e) => {
                 tracing::error!(%e, "cannot initialise renderer");
                 event_loop.exit();

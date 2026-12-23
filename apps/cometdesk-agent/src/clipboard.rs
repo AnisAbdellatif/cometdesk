@@ -72,6 +72,7 @@ fn run(mut clip: Clipboard, cmds: mpsc::Receiver<ClipCommand>, local: mpsc::Send
     {
         dedup.observe_local(c.key());
     }
+    seq.mark_seen();
     let mut restore: Option<Restore> = None;
     loop {
         let timeout = restore.as_ref().map_or(TICK, |r| {
