@@ -1,6 +1,8 @@
 # Protocol notes (verified on the device)
 
 Device: GL-RM1 "Comet", firmware V1.10.1, kvmd 4.82, Rockchip RV1126, encoder `RV1126-H264`.
+These notes were not re-measured on firmware V1.10.3. The one difference we know of there is
+the USB camera function, which collides with RNDIS (`docs/clipboard-bridge.md`).
 Verified 2026-10-28 with `cometdesk-cli probe` and the ignored device tests
 (`cargo test -p cometdesk-media --test device -- --ignored`). Answers PLAN.md §1.1.
 
@@ -52,7 +54,7 @@ Binary message = `[event type][payload]`:
 | 6 touch | `[touching][x i16 BE][y i16 BE]` |
 
 - 115 key names are accepted; notably **no F13–F19** (F20 only) and no `NumpadEqual`.
-  `crates/cometdesk-cli/src/keymap.rs` only emits accepted names (checked by a test when
+  `crates/cometdesk-view/src/keymap.rs` only emits accepted names (checked by a test when
   `COMETDESK_FIRMWARE_SRC` points at the firmware source).
 - Keepalive: JSON `{"event_type":"ping","event":{}}` → `pong` event.
 - Mouse + keyboard verified working end to end (absolute mouse, clicks, wheel, typing,
@@ -121,7 +123,7 @@ Device in `video_mode = webrtc`, Mac and Comet on a tailnet (direct path, ~25 ms
     covers the transport-cc value and the payload; the length field counts everything after the
     12-byte header; P/X/CC, M/PT, timestamp are plain XORs.
   Media packets carry a 4-byte one-byte-header extension with only transport-cc (8 bytes with
-  padding). `cometdesk-media/src/flexfec.rs` rebuilds one loss per repair packet, iterating.
+  padding). `cometdesk-media/src/flexfec/` rebuilds one loss per repair packet, iterating.
 - **Keyframes.** On a static screen the device sends an IDR every 2 s at best and sometimes
   none for 12+ s; it answered the first PLI of a session within 85 ms and later ones not at
   all. A 60 fps stream of ~100 B delta frames (one packet each) is ~60-330 kbps; IDRs are

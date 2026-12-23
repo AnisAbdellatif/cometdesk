@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use cometdesk_view::KeyOptions;
 use serde::{Deserialize, Serialize};
@@ -125,21 +125,50 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn load_default() -> Self {
-        let path = cometdesk::tls::app_dir().map(|d| d.join("devices.json"));
-        match &path {
-            Some(p) => Self::load(p).unwrap_or_else(|e| {
-                tracing::warn!(path = %p.display(), %e, "cannot read saved devices");
+    /// The saved devices, and what to tell the user if they could not be read.
+    pub fn load_default() -> (Self, Option<String>) {
+        match cometdesk::tls::app_dir() {
+            Some(d) => Self::load_or_set_aside(&d.join("devices.json")),
+            None => (
                 Self {
-                    path: path.clone(),
+                    path: None,
                     devices: Vec::new(),
-                }
-            }),
-            None => Self {
-                path: None,
-                devices: Vec::new(),
-            },
+                },
+                None,
+            ),
         }
+    }
+
+    /// Starts empty when the file cannot be read, after renaming it: the next save must not
+    /// overwrite the user's devices. If even that fails, nothing is saved.
+    fn load_or_set_aside(path: &Path) -> (Self, Option<String>) {
+        let e = match Self::load(path) {
+            Ok(store) => return (store, None),
+            Err(e) => e,
+        };
+        tracing::warn!(path = %path.display(), %e, "cannot read saved devices");
+        let secs = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let kept = path.with_file_name(format!("devices.json.bad-{secs}"));
+        let (path, then) = match std::fs::rename(path, &kept) {
+            Ok(()) => (
+                Some(path.to_owned()),
+                format!("The file was kept as {}", kept.display()),
+            ),
+            Err(e) => (
+                None,
+                format!("Changes will not be saved, to protect the file ({e})"),
+            ),
+        };
+        let store = Self {
+            path,
+            devices: Vec::new(),
+        };
+        (
+            store,
+            Some(format!("Could not read the saved devices: {e}. {then}")),
+        )
     }
 
     pub fn load(path: &Path) -> io::Result<Self> {
@@ -482,6 +511,27 @@ mod tests {
         let reloaded = Store::load(&path).unwrap();
         assert_eq!(reloaded.devices, vec![device("10.0.0.2")]);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn unreadable_file_is_kept() {
+        let path = temp_path("unreadable");
+        let dir = path.parent().unwrap();
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(&path, "{\"devices\": [{\"target\": \"from-the-future\"}]}").unwrap();
+        let (mut s, error) = Store::load_or_set_aside(&path);
+        assert!(s.devices.is_empty() && error.is_some());
+        s.upsert(device("10.0.0.2"));
+        s.save().unwrap();
+        assert_eq!(Store::load(&path).unwrap().devices.len(), 1);
+        let kept = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| *p != path)
+            .expect("the old file is still there");
+        let text = std::fs::read_to_string(kept).unwrap();
+        assert!(text.contains("from-the-future"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -70,7 +70,8 @@ impl App {
         pins: Arc<PinStore>,
         iso_fix: bool,
     ) -> Self {
-        let devices = DevicesUi::new(Store::load_default(), rt.handle().clone(), proxy.clone());
+        let (store, error) = Store::load_default();
+        let devices = DevicesUi::new(store, error, rt.handle().clone(), proxy.clone());
         Self {
             rt,
             proxy,

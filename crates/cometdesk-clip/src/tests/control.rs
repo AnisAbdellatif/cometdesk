@@ -113,6 +113,37 @@ fn file_round_trip_detects_corruption() {
 }
 
 #[test]
+fn files_cross_in_both_directions() {
+    let s = Secret::generate();
+    let (mut c, mut a) = pair(&s, &s);
+    pump(&mut c, &mut a).unwrap();
+    let from_c = c.send_file_offer("c", 3, Purpose::Save).unwrap();
+    let from_a = a.send_file_offer("a", 3, Purpose::Save).unwrap();
+    assert_eq!(
+        from_c, from_a,
+        "the case under test: both ends use the same id"
+    );
+    pump(&mut c, &mut a).unwrap();
+    c.send_file_data(from_c, b"ccc").unwrap();
+    a.send_file_data(from_a, b"aaa").unwrap();
+    pump(&mut c, &mut a).unwrap();
+    c.send_file_end(from_c).unwrap();
+    a.send_file_end(from_a).unwrap();
+    let (ce, ae) = pump(&mut c, &mut a).unwrap();
+    let end = |id| vec![Event::FileEnd { id, intact: true }];
+    assert_eq!((ce, ae), (end(from_a), end(from_c)));
+
+    // Cancelling one leaves the other alone.
+    let from_c = c.send_file_offer("c", 0, Purpose::Save).unwrap();
+    let from_a = a.send_file_offer("a", 0, Purpose::Save).unwrap();
+    pump(&mut c, &mut a).unwrap();
+    a.send_file_cancel(from_a).unwrap();
+    pump(&mut c, &mut a).unwrap();
+    c.send_file_end(from_c).unwrap();
+    assert_eq!(pump(&mut c, &mut a).unwrap().1, end(from_c));
+}
+
+#[test]
 fn clipboard_file_streams_into_staging() {
     let dir = std::env::temp_dir().join(format!("cometdesk-clip-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

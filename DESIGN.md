@@ -22,21 +22,22 @@ colors:
   line-sand: "#D9B38C"
 typography:
   heading:
-    fontFamily: "egui default Proportional"
-    fontSize: "24px"
+    fontFamily: "Inter SemiBold"
+    fontSize: "20px"
   body:
-    fontFamily: "egui default Proportional"
+    fontFamily: "Inter"
     fontSize: "14px"
   small:
-    fontFamily: "egui default Proportional"
+    fontFamily: "Inter"
     fontSize: "12px"
   mono:
-    fontFamily: "egui default Monospace"
-    fontSize: "13px"
+    fontFamily: "JetBrains Mono"
+    fontSize: "12.5px"
 rounded:
-  widget: "4px"
-  card: "6px"
-  window: "8px"
+  widget: "6px"
+  menu: "8px"
+  card: "10px"
+  window: "12px"
 spacing:
   item: "8px"
   button-x: "12px"
@@ -67,7 +68,7 @@ A console you use for hours in a dim room, read in glances: warm-black ground, s
 
 **Key Characteristics:**
 - Stream first: the video fills the window; the bar carries four everyday actions (Keys, Paste, Power, Capture) and the rest lives in a right-hand panel and a search (Right Cmd + K).
-- Flat, square: 4px widgets, 6px cards, 8px windows; no shadows.
+- Flat, small radii: 6px widgets, 8px menus, 10px cards, 12px windows; no shadows.
 - Yellow means "the next action", never status.
 
 ## Colors
@@ -90,11 +91,11 @@ A console you use for hours in a dim room, read in glances: warm-black ground, s
 
 ## Typography
 
-egui's bundled stacks; hierarchy by weight and size only. Heading 24, body 14, small 12, mono 13.
+Inter (Regular, SemiBold) and JetBrains Mono, embedded from `assets/fonts/`, with egui's stacks as fallback; hierarchy by weight and size only. Heading 20, body 14, buttons 13.5, small 12, mono 12.5.
 
 ## Layout
 
-Stream-first: the video owns the window, locked to its aspect. A slim top bar (back, device badge and name, fixed-width status tag, Keys, Paste, Power, Capture; Actions, Panel and Fullscreen on the right). The panel (Target / Video / Settings tabs, 320px) overlays the stream's right edge. The connect screen is a single 560px column of device rows. Item spacing 8px; control height 28px.
+Stream-first: the video owns the window, locked to its aspect. A slim top bar (back, device badge and name, fixed-width status tag, Keys, Paste, Power, Capture; Actions, Panel and Fullscreen on the right). The panel (Target / Video / Settings tabs, 320px) overlays the stream's right edge. The connect screen is a grid of device cards, two columns (one below 700px), at most 1168px wide, ending in an "add device" tile. Item spacing 8px; control height 32px.
 
 ## Elevation & Depth
 
@@ -102,18 +103,18 @@ Flat and tonal; no shadows. Hover raises one tonal step and draws a yellow rule.
 
 ## Shapes
 
-Square-leaning: 4px widgets and tags, 6px cards and menus, 8px windows. 1px rules.
+Small radii: 6px widgets, 8px menus, 10px cards and badges, 12px windows. 1px rules.
 
 ## Components
 
 ### Buttons
 Primary: yellow fill, Ground text, bold. Default: Card with a Rule border. Ghost: no frame until hover.
 
-### Device row
-Card with a 36px line badge, name, "Reachable / Not reachable" tag, user@host · OS, then Connect (yellow only on the lead device) and a More menu (Edit, Remove with confirm).
+### Device card
+Card with a 48px line badge, name, "Reachable / Not reachable" tag, user@host · OS, then Connect (yellow only on the lead device) and a More menu (Edit, Remove with confirm).
 
 ### Console bar
-22px badge, name, fixed-width status tag, then actions. Its lower rule is the signal edge (status colour; OK at 40%). In fullscreen it appears after a 350 ms rest on the top edge; a floating tag shows any non-OK state.
+24px badge, name, fixed-width status tag, then actions. Its lower rule is the signal edge (status colour; OK at 40%). In fullscreen it appears after a 350 ms rest on the top edge; a floating tag shows any non-OK state.
 
 ### Panel and action search
 Panel tabs are selectable labels. The action search is a modal with a single field; Enter runs the first match.
@@ -121,7 +122,7 @@ Panel tabs are selectable labels. The action search is a modal with a single fie
 ## Do's and Don'ts
 
 ### Do:
-- **Do** take colours from `theme.rs` constants.
+- **Do** take colours from the `theme/colors.rs` constants.
 - **Do** keep every feature reachable through the bar, panel or search.
 - **Do** pair every status colour with text.
 

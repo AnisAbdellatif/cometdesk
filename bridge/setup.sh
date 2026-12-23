@@ -89,7 +89,8 @@ if ! ls /sys/kernel/config/usb_gadget/*/configs/*/rndis.usb0 >/dev/null 2>&1; th
 fi
 if [ "$restart_otg" = 1 ]; then
 	echo "restarting kvmd-otg (USB re-enumerates)"
-	/etc/init.d/S50kvmd-otg restart >/dev/null
+	# May fail on a stale gadget (see below); whether usb0 appears decides.
+	/etc/init.d/S50kvmd-otg restart >/dev/null || true
 	wait_usb0() {
 		for _ in 1 2 3 4 5 6 7 8 9 10; do
 			[ -e /sys/class/net/usb0 ] && return 0
@@ -102,9 +103,10 @@ if [ "$restart_otg" = 1 ]; then
 		# that makes the next start fail with FileExistsError. Remove it by hand and start again.
 		echo "stale USB gadget: removing it"
 		G=/sys/kernel/config/usb_gadget/rockchip
-		echo "" >$G/UDC 2>/dev/null
-		find $G -type l -exec rm -f {} + 2>/dev/null
-		find $G -depth -type d -exec rmdir {} + 2>/dev/null
+		# These fail as expected here: UDC when unbound, rmdir on configfs's own folders.
+		echo "" 2>/dev/null >$G/UDC || true
+		find $G -type l -exec rm -f {} + 2>/dev/null || true
+		find $G -depth -type d -exec rmdir {} + 2>/dev/null || true
 		rm -rf /run/kvmd/otg
 		/etc/init.d/S50kvmd-otg start >/dev/null
 		wait_usb0 || true

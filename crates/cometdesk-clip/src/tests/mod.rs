@@ -112,6 +112,24 @@ fn large_item_is_chunked() {
 }
 
 #[test]
+fn image_the_peer_would_refuse_is_not_sent() {
+    let s = Secret::generate();
+    let (mut c, mut a) = pair(&s, &s);
+    pump(&mut c, &mut a).unwrap();
+    // A blank 6K screenshot: a small PNG, but too many pixels.
+    let (width, height) = (6016, 3384);
+    let img = Content::Image {
+        width,
+        height,
+        rgba: vec![0; (width * height * 4) as usize],
+    };
+    assert!(matches!(c.send_clip(&img), Err(Error::Image(_))));
+    c.send_clip(&Content::Text("still up".into())).unwrap();
+    let (_, ae) = pump(&mut c, &mut a).unwrap();
+    assert_eq!(ae, vec![Event::Clip(Content::Text("still up".into()))]);
+}
+
+#[test]
 fn wrong_secret_fails_the_handshake() {
     let (mut c, mut a) = pair(&Secret::generate(), &Secret::generate());
     assert!(matches!(pump(&mut c, &mut a), Err(Error::Handshake)));

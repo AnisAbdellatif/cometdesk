@@ -23,8 +23,8 @@ struct Receiving {
     /// The folder the finished file goes in.
     dir: PathBuf,
     name: String,
-    /// What a clipboard batch gets for this file: the file, or the folder it is part of.
-    top: PathBuf,
+    /// The path inside the copied folder this file is part of (`folder/sub`), else empty.
+    folders: PathBuf,
     size: u64,
     written: u64,
     purpose: Purpose,
@@ -40,16 +40,20 @@ impl Drop for Receiving {
     }
 }
 
+/// A finished clipboard file, waiting for the rest of its batch.
+struct Staged {
+    file: PathBuf,
+    folders: PathBuf,
+    size: u64,
+}
+
 /// The files being received in one session; dropping it discards the unfinished ones.
 pub struct FileReceiver {
     open: HashMap<u32, Receiving>,
-    /// Finished clipboard files by transfer id (staged item, size), until
-    /// [`FileReceiver::take_staged`].
-    staged: HashMap<u32, (PathBuf, u64)>,
+    /// Finished clipboard files by transfer id, until [`FileReceiver::take_staged`].
+    staged: HashMap<u32, Staged>,
     /// The items of the last batch handed out, removed when the next one replaces it.
     taken: Vec<PathBuf>,
-    /// Staging folders of the copied folders of this session, by their name.
-    trees: HashMap<String, PathBuf>,
     staging: PathBuf,
     /// Keeps this session's staging folders apart from older ones.
     nonce: u128,
@@ -67,7 +71,6 @@ impl FileReceiver {
             open: HashMap::new(),
             staged: HashMap::new(),
             taken: Vec::new(),
-            trees: HashMap::new(),
             staging,
             nonce,
         }
@@ -80,18 +83,18 @@ impl FileReceiver {
         size: u64,
         purpose: Purpose,
     ) -> Result<(), String> {
-        let (dir, name, top) = match purpose {
+        let (dir, name, folders) = match purpose {
             Purpose::Save => {
                 let name = sanitize(name).ok_or("the file name is not usable")?;
                 (
                     downloads().ok_or("cannot find the Downloads folder")?,
                     name,
-                    None,
+                    PathBuf::new(),
                 )
             }
             Purpose::Update => {
                 let dir = self.staging.join(format!("{:x}-{id}", self.nonce));
-                (dir, "cometdesk-agent".to_owned(), None)
+                (dir, "cometdesk-agent".to_owned(), PathBuf::new())
             }
             Purpose::Clipboard => {
                 // The sender's batch limits, enforced here too: everything not yet handed out.
@@ -101,28 +104,14 @@ impl FileReceiver {
                     .filter(|r| r.purpose == Purpose::Clipboard);
                 let count = pending.clone().count() + self.staged.len();
                 let bytes = pending.map(|r| r.size).sum::<u64>()
-                    + self.staged.values().map(|(_, n)| n).sum::<u64>();
+                    + self.staged.values().map(|s| s.size).sum::<u64>();
                 if count >= MAX_CLIP_FILES || bytes.saturating_add(size) > MAX_CLIP_FILES_BYTES {
                     return Err("too large to copy through the clipboard".into());
                 }
                 let mut parts = sanitize_path(name).ok_or("the file name is not usable")?;
                 let name = parts.pop().expect("at least one component");
-                if parts.is_empty() {
-                    let dir = self.staging.join(format!("{:x}-{id}", self.nonce));
-                    let top = dir.join(&name);
-                    (dir, name, Some(top))
-                } else {
-                    // A file of a copied folder: all of them share the folder's staging.
-                    let next = self.trees.len();
-                    let root = self
-                        .trees
-                        .entry(parts[0].clone())
-                        .or_insert_with(|| self.staging.join(format!("{:x}-t{next}", self.nonce)))
-                        .clone();
-                    let top = root.join(&parts[0]);
-                    let dir = parts.iter().fold(root, |d, p| d.join(p));
-                    (dir, name, Some(top))
-                }
+                let dir = self.staging.join(format!("{:x}-{id}", self.nonce));
+                (dir, name, parts.iter().collect())
             }
         };
         if purpose == Purpose::Save {
@@ -151,9 +140,9 @@ impl FileReceiver {
             Receiving {
                 file,
                 part,
-                top: top.unwrap_or_else(|| dir.join(&name)),
                 dir,
                 name,
+                folders,
                 size,
                 written: 0,
                 purpose,
@@ -204,7 +193,12 @@ impl FileReceiver {
         fs::rename(&r.part, &dest).map_err(|e| format!("cannot save the file: {e}"))?;
         r.done = true;
         if r.purpose == Purpose::Clipboard {
-            self.staged.insert(id, (r.top.clone(), r.size));
+            let staged = Staged {
+                file: dest.clone(),
+                folders: std::mem::take(&mut r.folders),
+                size: r.size,
+            };
+            self.staged.insert(id, staged);
         }
         Ok(dest.display().to_string())
     }
@@ -220,36 +214,48 @@ impl FileReceiver {
         self.open.remove(&id);
     }
 
-    /// The finished clipboard files for `ids`, in order; `None` if any is missing.
+    /// The copied items made of the finished files `ids`, in order; `None` if any is missing.
+    /// A copied folder is put together here, from the files of this batch only: another folder
+    /// of the same name may have been copied before.
     /// Files of the previous batch, and of earlier batches that never completed, are deleted:
     /// only the newest batch is on the clipboard.
     pub fn take_staged(&mut self, ids: &[u32]) -> Option<Vec<PathBuf>> {
-        let paths: Option<Vec<PathBuf>> = ids
-            .iter()
-            .map(|i| self.staged.remove(i).map(|(p, _)| p))
-            .collect();
-        let mut paths = paths.filter(|p| !p.is_empty())?;
-        // Every file of a copied folder stages to the same top.
-        let mut seen = std::collections::HashSet::new();
-        paths.retain(|p| seen.insert(p.clone()));
+        let files: Option<Vec<Staged>> = ids.iter().map(|i| self.staged.remove(i)).collect();
+        let files = files.filter(|f| !f.is_empty())?;
         // Ids grow, so staged files older than this batch belong to one that was abandoned.
         let first = ids.iter().min().copied().unwrap_or(0);
-        let mut old = std::mem::replace(&mut self.taken, paths.clone());
-        self.staged.retain(|id, (p, _)| {
+        let mut old = std::mem::take(&mut self.taken);
+        self.staged.retain(|id, s| {
             let keep = *id > first;
             if !keep {
-                old.push(p.clone());
+                old.push(s.file.clone());
             }
             keep
         });
-        // A folder copied again reuses its staging: never delete what this batch hands out.
-        for p in old.iter().filter(|p| !seen.contains(*p)) {
+        for p in &old {
             let _ = if p.is_dir() {
                 fs::remove_dir_all(p)
             } else {
                 fs::remove_file(p)
             };
         }
+        let root = self.staging.join(format!("{:x}-t{first}", self.nonce));
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for s in files {
+            let Some(folder) = s.folders.iter().next() else {
+                paths.push(s.file);
+                continue;
+            };
+            let dir = root.join(&s.folders);
+            create_restricted_dir_all(&dir).ok()?;
+            fs::rename(&s.file, dir.join(s.file.file_name()?)).ok()?;
+            let _ = s.file.parent().map(fs::remove_dir);
+            let top = root.join(folder);
+            if !paths.contains(&top) {
+                paths.push(top);
+            }
+        }
+        self.taken = paths.clone();
         Some(paths)
     }
 }
@@ -442,6 +448,34 @@ mod tests {
         assert_eq!(paths.len(), 2);
         assert!(paths[0].ends_with("pics") && paths[0].join("sub/b.txt").is_file());
         assert!(paths[1].ends_with("solo.txt") && paths[1].is_file());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn folders_of_the_same_name_are_not_mixed() {
+        let dir = std::env::temp_dir().join(format!("cometdesk-same-{}", std::process::id()));
+        let mut rx = FileReceiver::new(dir.clone());
+        let stage = |rx: &mut FileReceiver, id, name| {
+            rx.offer(id, name, 1, Purpose::Clipboard).unwrap();
+            rx.data(id, b"x").unwrap();
+            rx.end(id, true).unwrap();
+        };
+        let names = |p: &Path| {
+            let mut n: Vec<_> = fs::read_dir(p)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            n.sort();
+            n
+        };
+        stage(&mut rx, 1, "src/a.txt");
+        let first = rx.take_staged(&[1]).unwrap();
+        assert_eq!(names(&first[0]), ["a.txt"]);
+        stage(&mut rx, 2, "src/abandoned.txt"); // its batch never completes
+        stage(&mut rx, 3, "src/b.txt");
+        let second = rx.take_staged(&[3]).unwrap();
+        assert_eq!(names(&second[0]), ["b.txt"]);
+        assert!(!first[0].exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 

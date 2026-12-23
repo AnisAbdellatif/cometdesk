@@ -24,8 +24,10 @@ pub struct Endpoint {
     /// allocation per message.
     scratch: Vec<u8>,
     incoming: Option<Incoming>,
-    /// Running hashes of the files in flight, in either direction.
-    files: HashMap<u32, Sha256>,
+    /// Running hashes of the files in flight. Each end numbers its own files from 1, so the
+    /// same id can be in use in both directions at once.
+    sending: HashMap<u32, Sha256>,
+    receiving: HashMap<u32, Sha256>,
     next_id: u32,
     /// The peer speaks another protocol: only update transfers are served.
     limited: bool,

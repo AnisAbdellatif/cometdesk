@@ -140,6 +140,41 @@ async fn lost_socket_reconnects() {
 }
 
 #[tokio::test]
+async fn paced_input_stops_when_the_socket_drops() {
+    use cometdesk::hid::HidCommand;
+    let dev = MockDevice::start(Config::default()).await;
+    let es = start(&dev, true).await;
+    let mut conn = es.conn_state();
+    wait(&mut conn, connected).await;
+    let tap = |code| [true, false].map(|pressed| HidCommand::Key { code, pressed });
+    let gap = Duration::from_millis(5);
+    es.hid()
+        .send_paced(&mut conn, tap("KeyA"), gap)
+        .await
+        .unwrap();
+    until(|| dev.hid_frames().len() == 2).await;
+
+    // Long enough to outlast the reconnect: it must not go on typing afterwards.
+    let hid = es.hid();
+    let mut typing_conn = es.conn_state();
+    let typing = tokio::spawn(async move {
+        let long = (0..1000).flat_map(|_| tap("KeyB"));
+        hid.send_paced(&mut typing_conn, long, gap).await
+    });
+    until(|| dev.hid_frames().len() > 10).await;
+    dev.drop_sockets();
+    timeout(Duration::from_secs(5), typing)
+        .await
+        .expect("typing stops")
+        .unwrap()
+        .unwrap_err();
+    wait(&mut conn, connected).await;
+    let typed = dev.hid_frames().len();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(dev.hid_frames().len(), typed);
+}
+
+#[tokio::test]
 async fn expired_token_on_ws_relogs_in_once() {
     let dev = MockDevice::start(Config::default()).await;
     let s = login(&dev, Credentials::new(USER, PASSWORD)).await;

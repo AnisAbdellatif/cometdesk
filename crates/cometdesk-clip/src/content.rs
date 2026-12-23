@@ -70,6 +70,7 @@ impl Content {
         else {
             unreachable!("to_png on something that is not an image");
         };
+        check_pixels(*width, *height)?;
         encode_png(*width, *height, rgba)
     }
 
@@ -78,9 +79,7 @@ impl Content {
         dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
         let mut reader = dec.read_info().map_err(|e| Error::Image(e.to_string()))?;
         let (w, h) = (reader.info().width, reader.info().height);
-        if (w as usize) * (h as usize) * 4 > MAX_ITEM * 4 {
-            return Err(Error::Image("image too large".into()));
-        }
+        check_pixels(w, h)?;
         let size = reader
             .output_buffer_size()
             .ok_or_else(|| Error::Image("image too large".into()))?;
@@ -108,6 +107,16 @@ impl Content {
             rgba,
         })
     }
+}
+
+/// The receiver ends the session over an image it refuses, so the sender checks this first.
+fn check_pixels(width: u32, height: u32) -> Result<()> {
+    if u64::from(width) * u64::from(height) > MAX_ITEM as u64 {
+        return Err(Error::Image(format!(
+            "image too large ({width}x{height}, max {MAX_ITEM} pixels)"
+        )));
+    }
+    Ok(())
 }
 
 /// Echo suppression: remembers the content last seen on the local clipboard, whether the

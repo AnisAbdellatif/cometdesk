@@ -76,13 +76,13 @@ impl Console {
                     layout.name
                 ));
             }
-            let hid = self.hid.clone();
+            let (hid, mut conn) = (self.hid.clone(), self.conn.clone());
             self.rt.spawn(async move {
                 for (i, ch) in text.chars().enumerate() {
-                    for cmd in layout.keys(ch).unwrap_or_default() {
-                        hid.send(cmd);
-                        tokio::time::sleep(KEY_GAP).await;
-                    }
+                    let keys = layout.keys(ch).unwrap_or_default();
+                    hid.send_paced(&mut conn, keys, KEY_GAP)
+                        .await
+                        .map_err(|e| format!("{e}; the text on the target is incomplete"))?;
                     if i % 20 == 19 {
                         progress.store(i + 1, Ordering::Relaxed);
                         let _ = proxy.send_event(UserEvent::Refresh);

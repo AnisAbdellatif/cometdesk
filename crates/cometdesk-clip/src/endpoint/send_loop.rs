@@ -142,7 +142,7 @@ impl Endpoint {
             size,
             purpose,
         })?;
-        self.files.insert(id, Sha256::new());
+        self.sending.insert(id, Sha256::new());
         Ok(id)
     }
 
@@ -151,7 +151,7 @@ impl Endpoint {
             return Err(Error::TooLarge(data.len()));
         }
         let hash = self
-            .files
+            .sending
             .get_mut(&id)
             .ok_or_else(|| Error::Message(format!("no file {id} is being sent")))?;
         hash.update(data);
@@ -163,7 +163,7 @@ impl Endpoint {
 
     pub fn send_file_end(&mut self, id: u32) -> Result<()> {
         let hash = self
-            .files
+            .sending
             .remove(&id)
             .ok_or_else(|| Error::Message(format!("no file {id} is being sent")))?;
         self.send(&Msg::FileEnd {
@@ -185,7 +185,7 @@ impl Endpoint {
     }
 
     pub fn send_file_cancel(&mut self, id: u32) -> Result<()> {
-        self.files.remove(&id);
+        self.sending.remove(&id);
         self.send(&Msg::FileCancel { id })
     }
 
