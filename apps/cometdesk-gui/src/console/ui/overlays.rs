@@ -3,6 +3,8 @@
 
 use std::sync::atomic::Ordering;
 
+use tokio::sync::oneshot::error::TryRecvError;
+
 use crate::console::Console;
 use crate::theme;
 
@@ -13,6 +15,7 @@ impl Console {
         let center_msg = match status.as_str() {
             "No signal" => Some("No signal: the target is off or asleep"),
             "Reconnecting…" => Some("Reconnecting…"),
+            "Log in again" => Some("Log in again: disconnect and connect"),
             "Paused (window hidden)" => Some("Resuming…"),
             _ if self.stats.window_start.is_none() && self.stats.shown.is_empty() => {
                 Some("Waiting for video…")
@@ -52,7 +55,7 @@ impl Console {
                         });
                 });
         }
-        if let Some(typing) = &self.typing {
+        if let Some(typing) = &mut self.typing {
             let done = typing.done.load(Ordering::Relaxed);
             let mut cancel = false;
             egui::Area::new(egui::Id::unique("typing"))
@@ -76,11 +79,12 @@ impl Console {
                             });
                         });
                 });
+            let result = typing.result.try_recv();
             if cancel {
                 self.cancel_typing();
-            } else if typing.task.is_finished() {
-                let task = self.typing.take().expect("checked above").task;
-                let result = self.rt.block_on(task);
+            } else if !matches!(result, Err(TryRecvError::Empty)) {
+                self.typing = None;
+                ui.ctx().request_repaint(); // this pass still drew it
                 match result {
                     Ok(Ok(())) => self.notify("Typed the clipboard".into()),
                     Ok(Err(e)) => self.notify(format!("Typing failed: {e}")),

@@ -44,7 +44,12 @@ if (-not $actualHash.Equals($ExpectedSha256, [System.StringComparison]::OrdinalI
 }
 Write-Host "Verified cometdesk-agent binary integrity ($actualHash)."
 
-Get-Process cometdesk-agent -ErrorAction SilentlyContinue | Stop-Process -Force
+$old = Get-Process cometdesk-agent -ErrorAction SilentlyContinue
+if ($old) {
+    $old | Stop-Process -Force
+    # Windows keeps the exe locked until the process is gone.
+    $old | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
+}
 Move-Item -Force "$exe.new" $exe
 # Leftovers of the former name (glkvm-agent).
 Get-Process glkvm-agent -ErrorAction SilentlyContinue | Stop-Process -Force

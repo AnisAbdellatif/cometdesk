@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use cometdesk_clip::Hello;
 use tokio::sync::{mpsc, oneshot};
 
-use super::types::{FileRequest, Memory, Note, TransferProgress, agent_is_older};
+use super::types::{ActiveFile, FileRequest, Memory, Note, TransferProgress, agent_is_older};
 
 /// Queues the agent program this app ships for `peer`, if `peer` is older and no update was
 /// sent to that version yet. Whether anything was queued.
@@ -49,4 +49,16 @@ pub(super) fn queue_update(
         env!("CARGO_PKG_VERSION")
     )));
     true
+}
+
+/// Whether an update is queued or only partly sent, so the next session has to try again. One
+/// sent in full is not repeated: a new agent that crashes would be installed in a loop.
+/// `drained`: nothing waits to be written to the connection.
+pub(super) fn update_unsent(
+    queue: &VecDeque<FileRequest>,
+    active: Option<&ActiveFile>,
+    drained: bool,
+) -> bool {
+    queue.iter().any(|r| r.update)
+        || active.is_some_and(|a| a.req.update && (a.finished_at.is_none() || !drained))
 }

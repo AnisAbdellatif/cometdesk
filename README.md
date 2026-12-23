@@ -39,6 +39,10 @@ cargo run -p cometdesk-gui       # signs the binary first, so the Keychain trust
 scripts/package-dmg.sh           # app bundle + dmg in dist/, with the Linux agents
 ```
 
+The released dmg also carries the Windows agent, which the release workflow builds on Windows. To put
+it in a local dmg, build it there (`cargo build --release -p cometdesk-agent`) and run
+`COMETDESK_WINDOWS_AGENT=<path to cometdesk-agent.exe> scripts/package-dmg.sh`.
+
 The GUI, the CLI and `cometdesk-view` are built and tested on macOS only; the SDK, the protocol, the
 agent and the mock also build on Linux, the agent on Windows too.
 

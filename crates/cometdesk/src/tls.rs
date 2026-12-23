@@ -41,11 +41,7 @@ impl PinStore {
 
     pub fn load(path: impl Into<PathBuf>) -> io::Result<Self> {
         let path = path.into();
-        let pins = match std::fs::read_to_string(&path) {
-            Ok(text) => parse_pins(&text),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
-            Err(e) => return Err(e),
-        };
+        let pins = read_pins(&path)?;
         Ok(Self {
             path: Some(path),
             pins: Mutex::new(pins),
@@ -53,12 +49,20 @@ impl PinStore {
     }
 
     pub fn get(&self, host: &str) -> Option<String> {
-        self.pins.lock().unwrap().get(host).cloned()
+        let mut pins = self.pins.lock().unwrap();
+        // Another process (the app or the CLI) may have pinned it since we read the file.
+        if !pins.contains_key(host)
+            && let Some(path) = &self.path
+            && let Some(fp) = read_pins(path).ok()?.remove(host)
+        {
+            pins.insert(host.to_owned(), fp);
+        }
+        pins.get(host).cloned()
     }
 
     pub fn pin(&self, host: &str, fingerprint: &str) -> io::Result<()> {
         self.remember(host, fingerprint);
-        self.flush()
+        self.flush(host)
     }
 
     /// Records a pin in memory only. Persist with [`Self::flush`].
@@ -69,12 +73,17 @@ impl PinStore {
             .insert(host.to_owned(), fingerprint.to_owned());
     }
 
-    /// Writes the current pins to disk, if this store is persisted. Blocking (does an
-    /// `fsync`): never call it directly from an async task — see [`TofuVerifier`].
-    pub(crate) fn flush(&self) -> io::Result<()> {
-        if let Some(path) = &self.path {
-            let pins = self.pins.lock().unwrap();
-            save_pins(path, &pins)?;
+    /// Writes the pin of `host` to disk, if this store is persisted. The other lines stay as
+    /// they are in the file, which another process or the user may have changed. Blocking (does
+    /// an `fsync`): never call it directly from an async task — see [`TofuVerifier`].
+    pub(crate) fn flush(&self, host: &str) -> io::Result<()> {
+        let pins = self.pins.lock().unwrap();
+        if let Some(path) = &self.path
+            && let Some(fp) = pins.get(host)
+        {
+            let mut all = read_pins(path)?;
+            all.insert(host.to_owned(), fp.clone());
+            save_pins(path, &all)?;
         }
         Ok(())
     }
@@ -113,6 +122,15 @@ pub fn app_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
+/// The pins in the file, none if it does not exist yet.
+fn read_pins(path: &Path) -> io::Result<BTreeMap<String, String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(parse_pins(&text)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(e),
+    }
+}
+
 fn parse_pins(text: &str) -> BTreeMap<String, String> {
     text.lines()
         .map(str::trim)
@@ -139,28 +157,6 @@ fn save_pins(path: &Path, pins: &BTreeMap<String, String>) -> io::Result<()> {
     }
     f.sync_all()?;
     std::fs::rename(tmp, path)
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PinCheck {
-    /// Matches the pinned fingerprint.
-    Match,
-    /// First contact: the fingerprint was pinned now.
-    Pinned,
-    /// A different certificate is pinned for this host.
-    Mismatch { pinned: String },
-}
-
-/// Pure pin decision; persists on first contact.
-pub fn check_pin(store: &PinStore, host: &str, fingerprint: &str) -> io::Result<PinCheck> {
-    match store.get(host) {
-        Some(p) if p == fingerprint => Ok(PinCheck::Match),
-        Some(pinned) => Ok(PinCheck::Mismatch { pinned }),
-        None => {
-            store.pin(host, fingerprint)?;
-            Ok(PinCheck::Pinned)
-        }
-    }
 }
 
 pub fn fingerprint(cert: &[u8]) -> String {
@@ -200,20 +196,20 @@ impl TofuVerifier {
         self.mismatch.lock().unwrap().clone()
     }
 
-    /// Persists the pin store off the async worker. The pin is already in memory, so the
+    /// Persists the new pin off the async worker. The pin is already in memory, so the
     /// handshake does not wait for the disk.
     fn flush_store(&self) {
         match tokio::runtime::Handle::try_current() {
             Ok(handle) => {
-                let store = self.store.clone();
+                let (store, host) = (self.store.clone(), self.host.clone());
                 handle.spawn_blocking(move || {
-                    if let Err(e) = store.flush() {
+                    if let Err(e) = store.flush(&host) {
                         tracing::warn!(%e, "could not persist the pinned certificate");
                     }
                 });
             }
             Err(_) => {
-                let _ = self.store.flush();
+                let _ = self.store.flush(&self.host);
             }
         }
     }
@@ -302,37 +298,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn first_contact_pins_then_matches() {
-        let store = PinStore::in_memory();
-        assert_eq!(
-            check_pin(&store, "kvm:443", "aa").unwrap(),
-            PinCheck::Pinned
-        );
-        assert_eq!(check_pin(&store, "kvm:443", "aa").unwrap(), PinCheck::Match);
-    }
-
-    #[test]
-    fn changed_cert_is_rejected() {
-        let store = PinStore::in_memory();
-        check_pin(&store, "kvm", "aa").unwrap();
-        assert_eq!(
-            check_pin(&store, "kvm", "bb").unwrap(),
-            PinCheck::Mismatch {
-                pinned: "aa".into()
-            }
-        );
-        // Not overwritten by the rejected cert.
-        assert_eq!(store.get("kvm").as_deref(), Some("aa"));
-    }
-
-    #[test]
-    fn pins_are_per_host() {
-        let store = PinStore::in_memory();
-        check_pin(&store, "a", "aa").unwrap();
-        assert_eq!(check_pin(&store, "b", "bb").unwrap(), PinCheck::Pinned);
-    }
-
-    #[test]
     fn persists_and_reloads() {
         let dir = std::env::temp_dir().join(format!("cometdesk-pin-test-{}", std::process::id()));
         let path = dir.join("known_hosts");
@@ -344,6 +309,23 @@ mod tests {
         let reloaded = PinStore::load(&path).unwrap();
         // Stored as given, compared lowercase after reload.
         assert_eq!(reloaded.get("10.0.0.1").as_deref(), Some("abcdef"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn two_processes_keep_each_others_pins() {
+        let dir = std::env::temp_dir().join(format!("cometdesk-pin-two-{}", std::process::id()));
+        let path = dir.join("known_hosts");
+        let _ = std::fs::remove_dir_all(&dir);
+        let (app, cli) = (
+            PinStore::load(&path).unwrap(),
+            PinStore::load(&path).unwrap(),
+        );
+        app.pin("b", "old").unwrap();
+        cli.pin("b", "bb").unwrap();
+        app.pin("c", "cc").unwrap();
+        assert_eq!(read_pins(&path).unwrap()["b"], "bb");
+        assert_eq!(cli.get("c").as_deref(), Some("cc"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

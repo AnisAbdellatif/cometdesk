@@ -26,7 +26,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cometdesk::api::capabilities::Capabilities;
-use cometdesk::api::system::{VideoFormat, VideoMode};
+use cometdesk::api::system::{LatencyMode, Orientation, VencMode, VideoFormat, VideoMode};
 use cometdesk::events::{ConnState, DeviceState, EventOptions, EventSession, HidSender};
 use cometdesk::hid::HidCommand;
 use cometdesk::{Session, SystemConfig};
@@ -134,6 +134,8 @@ pub struct Console {
     video_area: egui::Rect,
     /// Clipboard bridge to the agent on the target; `None` until paired.
     clip: Option<ClipBridge>,
+    /// The pairing secret `clip` runs with.
+    clip_secret: Option<cometdesk_clip::Secret>,
     clip_paused: bool,
     /// Pairing code shown in the target setup dialog while it is open.
     target_setup: Option<String>,
@@ -228,6 +230,7 @@ impl Console {
             hidden_since: None,
             video_area: egui::Rect::NOTHING,
             clip: None,
+            clip_secret: None,
             clip_paused: false,
             target_setup: None,
             setup,
@@ -238,6 +241,12 @@ impl Console {
             video_info: VideoInfo {
                 codec: c.config.video_format.and_then(VideoFormat::from_wire),
                 mode,
+                // The full read right after compares these, and restarts the video on a change.
+                venc: c.config.venc_mode.as_deref().and_then(VencMode::parse),
+                latency: (c.config.video_processing.as_deref()).and_then(LatencyMode::parse),
+                orientation: (c.config.orientation)
+                    .and_then(Orientation::from_degrees)
+                    .unwrap_or_default(),
                 ..VideoInfo::default()
             },
             video_info_rx: None,
@@ -262,7 +271,7 @@ impl Console {
         let proxy = console.proxy.clone();
         console.rt.spawn_blocking(move || {
             if let Some(secret) = store::clip_secret(&device) {
-                let _ = proxy.send_event(UserEvent::ClipSecret(secret));
+                let _ = proxy.send_event(UserEvent::ClipSecret(device, secret));
             }
         });
         console

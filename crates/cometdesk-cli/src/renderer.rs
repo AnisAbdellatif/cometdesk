@@ -92,6 +92,10 @@ impl Renderer {
         self.video.video_size()
     }
 
+    pub fn set_rotation(&mut self, degrees: i32) {
+        self.video.set_rotation(degrees);
+    }
+
     pub fn path_name(&self) -> &'static str {
         self.video.path_name()
     }

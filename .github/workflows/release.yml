@@ -11,7 +11,28 @@ permissions:
   contents: write
 
 jobs:
+  # The macOS runner can't link the Windows agent the dmg carries.
+  windows-agent:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p cometdesk-agent
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+          # Targets may lack the Visual C++ runtime (vcruntime140.dll).
+          RUSTFLAGS: -C target-feature=+crt-static
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-agent
+          path: target/release/cometdesk-agent.exe
+          if-no-files-found: error
+
   release:
+    needs: windows-agent
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -41,8 +62,13 @@ jobs:
           identity="$(security find-identity -v -p codesigning "$kc" | sed -n 's/.*"\(Developer ID Application.*\)"/\1/p' | head -1)"
           [ -n "$identity" ] || { echo "No Developer ID Application identity in APPLE_CERTIFICATE" >&2; exit 1; }
           echo "CODESIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-agent
+          path: ${{ runner.temp }}/windows-agent
       - name: Build, sign and notarize the dmg
         env:
+          COMETDESK_WINDOWS_AGENT: ${{ runner.temp }}/windows-agent/cometdesk-agent.exe
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -52,6 +78,12 @@ jobs:
             export ASC_KEY_PATH="$RUNNER_TEMP/asc_key.p8"
           fi
           scripts/package-dmg.sh
+      # Before publishing: with a bad token nothing must be released yet.
+      - uses: actions/checkout@v4
+        with:
+          repository: AnisAbdellatif/homebrew-tap
+          token: ${{ secrets.TAP_TOKEN }}
+          path: tap
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -59,15 +91,17 @@ jobs:
           VERSION=${GITHUB_REF_NAME#v}
           DMG=dist/CometDesk-$VERSION-arm64.dmg
           test -f "$DMG" || { echo "tag $GITHUB_REF_NAME does not match the cometdesk-gui version"; exit 1; }
-          gh release create "$GITHUB_REF_NAME" "$DMG" --title "CometDesk $VERSION" \
-            --notes "CometDesk $VERSION (arm64, $([ -n "${CODESIGN_IDENTITY:-}" ] && echo "Developer ID signed and notarized" || echo "ad-hoc signed")). Install: brew install --cask anisabdellatif/tap/cometdesk"
+          # A rerun replaces the dmg, as the cask gets the checksum of this build, and publishes
+          # the draft that an interrupted `create` leaves.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$DMG" --clobber
+            gh release edit "$GITHUB_REF_NAME" --draft=false
+          else
+            gh release create "$GITHUB_REF_NAME" "$DMG" --title "CometDesk $VERSION" \
+              --notes "CometDesk $VERSION (arm64, $([ -n "${CODESIGN_IDENTITY:-}" ] && echo "Developer ID signed and notarized" || echo "ad-hoc signed")). Install: brew install --cask anisabdellatif/tap/cometdesk"
+          fi
           echo "VERSION=$VERSION" >>"$GITHUB_ENV"
           echo "SHA=$(shasum -a 256 "$DMG" | cut -d' ' -f1)" >>"$GITHUB_ENV"
-      - uses: actions/checkout@v4
-        with:
-          repository: AnisAbdellatif/homebrew-tap
-          token: ${{ secrets.TAP_TOKEN }}
-          path: tap
       - name: Bump cask
         working-directory: tap
         run: |
@@ -78,5 +112,5 @@ jobs:
             Casks/cometdesk.rb
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "cometdesk $VERSION"
+          git diff --quiet || git commit -am "cometdesk $VERSION"
           git push

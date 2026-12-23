@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::DevicesUi;
+use crate::app::UserEvent;
 
 pub(super) type Probes = Arc<Mutex<HashMap<String, (Instant, Option<bool>)>>>;
 
@@ -37,11 +38,12 @@ impl DevicesUi {
                 continue;
             }
             probes.insert(d.host.clone(), (Instant::now(), None));
-            let (host, map, ctx) = (d.host.clone(), self.probes.clone(), ctx.clone());
+            let (host, map) = (d.host.clone(), self.probes.clone());
+            let proxy = self.proxy.clone();
             self.rt.spawn_blocking(move || {
                 let up = reachable(&host);
                 map.lock().unwrap().insert(host, (Instant::now(), Some(up)));
-                ctx.request_repaint();
+                let _ = proxy.send_event(UserEvent::Refresh);
             });
         }
         // Come back to refresh stale answers while this screen is open.

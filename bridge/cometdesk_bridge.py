@@ -12,7 +12,8 @@ one. Each pairing is one session: when either side connects or goes away, a coun
 that was already paired with the previous connection is closed too (it reconnects), and
 bytes from the old session are discarded. That way both ends always start their
 handshake on a clean stream. Bytes sent by a side that is still waiting for its first
-partner are buffered up to --max-buffer and delivered when the partner arrives.
+partner are buffered up to --max-buffer and delivered when the partner arrives, or dropped
+if the sender leaves or is replaced first.
 
 It also serves the target's installer scripts and agent binaries on the USB link
 (http://192.168.5.1:47475, unreachable from the LAN), and reports its health (firmware,
@@ -110,6 +111,7 @@ class Bridge:
     def _attach(self, side: Side, other: Side, conn, peer: str) -> None:
         if side.conn is not None:
             self._close(side, "replaced by a newer connection")
+            other.pending.clear()  # what the replaced connection had queued
         if other.peered:
             # `other` belongs to the previous session: reset it, and drop what it sent.
             self._close(other, "peer reconnected")
@@ -125,6 +127,9 @@ class Bridge:
             return  # already replaced or closed by the bridge
         side.conn, side.peered, side.since = None, False, None
         side.pending.clear()
+        # What it had queued for a partner that never came: a stale handshake would reach the
+        # next partner ahead of the live one and fail the pairing.
+        other.pending.clear()
         log.info("%s disconnected: %s", side.name, side.peer)
         if other.peered:
             self._close(other, "peer disconnected")
@@ -294,13 +299,7 @@ def list_agents() -> list[dict]:
         path = os.path.join(AGENTS_DIR, name)
         if not AGENT_NAME.fullmatch(name) or not os.path.isfile(path):
             continue
-        st = os.stat(path)
-        cached = _digests.get(name)
-        if cached is None or cached[:2] != (st.st_mtime, st.st_size):
-            with open(path, "rb") as f:
-                cached = (st.st_mtime, st.st_size, hashlib.sha256(f.read()).hexdigest())
-            _digests[name] = cached
-        out.append({"name": name, "size": st.st_size, "sha256": cached[2]})
+        out.append({"name": name, "size": os.path.getsize(path), "sha256": _get_agent_sha256(name)})
     return out
 
 
@@ -356,14 +355,6 @@ async def handle_agent_download(request: web.Request) -> web.StreamResponse:
     return web.FileResponse(path)
 
 
-async def handle_agent_sha256(request: web.Request) -> web.Response:
-    name = request.match_info["name"]
-    if name.endswith(".sha256"):
-        name = name[:-7]
-    sha = _get_agent_sha256(name)
-    return web.Response(text=f"{sha}  {name}\n", content_type="text/plain")
-
-
 def target_script(name: str):
     async def handler(_: web.Request) -> web.StreamResponse:
         return web.FileResponse(os.path.join(TARGET_DIR, name), headers={"Content-Type": "text/plain"})
@@ -388,7 +379,6 @@ async def serve_downloads(host: str, port: int) -> None:
     app = web.Application()
     app.router.add_get("/install.sh", target_script("install.sh"))
     app.router.add_get("/install.ps1", target_script("install.ps1"))
-    app.router.add_get("/agents/{name}/sha256", handle_agent_sha256)
     app.router.add_get("/agents/{name}", handle_agent_download)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()

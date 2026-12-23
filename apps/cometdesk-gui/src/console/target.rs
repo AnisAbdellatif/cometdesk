@@ -16,8 +16,12 @@ impl Console {
             return;
         }
         self.device.target = os;
-        let iso = self.mapper.keys.iso_fix;
-        self.mapper.keys = os.key_options(iso);
+        let keys = os.key_options(self.mapper.keys.iso_fix);
+        if keys.swap_cmd_ctrl != self.mapper.keys.swap_cmd_ctrl {
+            // A held Cmd went out under its old name; its release would be translated anew.
+            self.release_all();
+            self.mapper.keys = keys;
+        }
         self.target_changed = true;
     }
 

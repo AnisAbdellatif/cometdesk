@@ -3,15 +3,15 @@
 
 use cometdesk_clip::PowerAction as SessionAction;
 
+use crate::console::Console;
 use crate::console::state::Confirm;
-use crate::console::{Console, debug_view};
 use crate::theme;
 
 impl Console {
     /// Lock, sleep, log off, restart and shut down through the agent: the OS closes the
     /// session cleanly, unlike the ATX button. Shown only while the agent is connected.
     pub(in crate::console) fn session_menu(&mut self, ui: &mut egui::Ui) {
-        if !self.inserts_via_agent() && debug_view().as_deref() != Some("panel-target") {
+        if !self.inserts_via_agent() {
             return;
         }
 

@@ -79,7 +79,10 @@ pub(crate) fn log_line(msg: &str) {
                 let _ = writeln!(f, "{line}");
             }
         }
-        None => eprintln!("{line}"),
+        // Not `eprintln!`, which panics when stderr is a file on a full disk.
+        None => {
+            let _ = writeln!(std::io::stderr(), "{line}");
+        }
     }
 }
 
@@ -97,7 +100,9 @@ fn main() -> ExitCode {
         ["pair", code @ ..] if !code.is_empty() => pair(&code.join("")),
         ["unpair"] => match config::remove_secret() {
             Ok(()) => {
-                println!("Pairing removed.");
+                println!(
+                    "Pairing removed. A running agent stops using it when its current session ends."
+                );
                 ExitCode::SUCCESS
             }
             Err(e) => fail(&format!("cannot remove the pairing: {e}")),
@@ -142,7 +147,8 @@ fn uninstall() -> ExitCode {
     }
     match config::remove_autostart() {
         Ok(()) => {
-            println!("Pairing and autostart removed. A running agent stops at the next logon.");
+            println!("Pairing and autostart removed.");
+            println!("A running agent stops when its current session ends.");
             if let Ok(exe) = std::env::current_exe() {
                 println!("Delete the program itself with: rm {}", exe.display());
             }
@@ -204,7 +210,7 @@ fn run(relay: &str, log_file: Option<&str>) -> ExitCode {
             return fail(&format!("cannot start instance listener: {e}"));
         }
     }
-    let secret = match config::load_secret() {
+    let mut secret = match config::load_secret() {
         Ok(Some(s)) => s,
         Ok(None) => return fail("not paired: run `cometdesk-agent pair <code>` first"),
         Err(e) => return fail(&format!("cannot read the pairing: {e}")),
@@ -221,6 +227,8 @@ fn run(relay: &str, log_file: Option<&str>) -> ExitCode {
     log!("cometdesk-agent {VERSION}: relay {addr}");
     let hello = Hello::local(VERSION, config::host_name());
     let mut backoff = BACKOFF_MIN;
+    // An unplugged Comet fails every few seconds: log each reason once per outage.
+    let mut logged: Vec<String> = Vec::new();
     loop {
         let wait = match session(addr, &secret, &hello, &cmd_tx, &local_rx, &note_rx) {
             Ok(()) => BACKOFF_MIN,
@@ -229,9 +237,15 @@ fn run(relay: &str, log_file: Option<&str>) -> ExitCode {
                 MISMATCH_BACKOFF
             }
             Err(SessionEnd::Lost(reason, was_up)) => {
-                log!("connection: {reason}");
                 if was_up {
+                    logged.clear();
                     backoff = BACKOFF_MIN;
+                }
+                if !logged.contains(&reason) {
+                    log!("connection: {reason}");
+                    if !was_up {
+                        logged.push(reason);
+                    }
                 }
                 let w = backoff;
                 backoff = (backoff * 2).min(BACKOFF_MAX);
@@ -240,6 +254,16 @@ fn run(relay: &str, log_file: Option<&str>) -> ExitCode {
             Err(SessionEnd::ClipboardGone) => return fail("clipboard thread stopped"),
         };
         std::thread::sleep(wait);
+        // `pair` and `unpair` take effect here. Unreadable (`pair` may be writing it): keep the
+        // last good one.
+        match config::load_secret() {
+            Ok(Some(s)) => secret = s,
+            Ok(None) => {
+                log!("pairing removed; exiting");
+                return ExitCode::SUCCESS;
+            }
+            Err(_) => {}
+        }
     }
 }
 

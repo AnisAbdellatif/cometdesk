@@ -7,5 +7,6 @@
 - `content.rs` — Clipboard `Content` representation, PNG encoding, image size limit, and echo deduplication (`Dedup`).
 - `pairing.rs` — 32-byte `Secret` generation and 52-char base32 pairing code encoding.
 - `receive.rs` — `FileReceiver` for saving incoming transfers and staging clipboard files (one folder per file, copied folders put together per batch).
+- `receive/` — Unit tests of `receive.rs`.
 - `send.rs` — `FileSender` chunked file streamer and directory tree expansion (`expand`).
 - `tests/` — Unit and round-trip tests for the protocol and file transfers.

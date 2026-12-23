@@ -288,8 +288,10 @@ async fn pump(neg: Negotiated, ends: &mut Ends, stats: &mut MediaStats) -> Ended
                 Some(Control::KeyFrame) => { pli!(); continue; }
                 None => end!("controller dropped"),
             },
-            cand = remote.recv() => {
-                if let Some(c) = cand { tracing::info!(cand = %c, "remote candidate"); rtc.add_remote_candidate(c); }
+            // `Some` only: signaling may end, and a closed channel would win forever.
+            Some(c) = remote.recv() => {
+                tracing::info!(cand = %c, "remote candidate");
+                rtc.add_remote_candidate(c);
                 continue;
             },
             r = socket.recv_from(&mut buf) => match r {

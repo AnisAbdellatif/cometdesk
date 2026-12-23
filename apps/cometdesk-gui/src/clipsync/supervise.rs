@@ -4,8 +4,8 @@
 
 use std::time::Duration;
 
-use cometdesk::Session;
 use cometdesk::api::bridge::BRIDGE_WS;
+use cometdesk::{Error, Session};
 use cometdesk_clip::Secret;
 use tokio::sync::{mpsc, watch};
 
@@ -27,8 +27,20 @@ pub(super) enum End {
     Mismatch,
     NotInstalled,
     AgentOutdated(u16),
+    /// The device refuses the saved login for good: only a new login helps.
+    LoginRequired(String),
     /// Reason, and whether a session had been established.
     Lost(String, bool),
+}
+
+impl From<Error> for End {
+    /// Why there is no connection.
+    fn from(e: Error) -> End {
+        match e {
+            Error::LoginRequired(_) => End::LoginRequired(e.to_string()),
+            e => End::Lost(e.to_string(), false),
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -61,7 +73,7 @@ pub(super) async fn supervise(
         set(BridgeState::Connecting);
         let end = match session.bridge_status().await {
             Ok(None) => End::NotInstalled,
-            Err(e) => End::Lost(e.to_string(), false),
+            Err(e) => e.into(),
             Ok(Some(_)) => match session.ws_connect(BRIDGE_WS).await {
                 Ok(ws) => {
                     run(
@@ -82,7 +94,7 @@ pub(super) async fn supervise(
                     )
                     .await
                 }
-                Err(e) => End::Lost(e.to_string(), false),
+                Err(e) => e.into(),
             },
         };
         let wait = match end {
@@ -96,6 +108,10 @@ pub(super) async fn supervise(
             }
             End::AgentOutdated(v) => {
                 set(BridgeState::AgentOutdated(v));
+                RETRY_SLOW
+            }
+            End::LoginRequired(reason) => {
+                set(BridgeState::Error(reason));
                 RETRY_SLOW
             }
             End::Lost(reason, was_up) => {

@@ -114,6 +114,10 @@ pub(crate) fn route(state: &State, m: &str, p: &str, req: &Request) -> Option<Re
             }
         }
         ("POST", "msd/write") => {
+            // kvmd refuses a chunked upload.
+            if req.header("content-length").is_none() {
+                return Some(Reply::error(400, "ValidatorError"));
+            }
             let image = param(req, "image");
             if images(&dev).contains_key(&image) {
                 return Some(Reply::error(400, "MsdImageExistsError"));

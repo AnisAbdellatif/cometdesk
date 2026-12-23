@@ -35,6 +35,10 @@ Verified 2026-10-28 with `cometdesk-cli probe` and the ignored device tests
 `msd/partition_*` change state. Never call routes speculatively; the fixture recorder uses a
 fixed read-only allowlist.
 
+## Long requests
+- `POST /api/msd/write` needs `Content-Length`; a chunked body is refused.
+- `POST /api/hid/print` answers only once all text is typed, so clients send long text in chunks.
+
 ## Events are diffs
 
 Each subsystem's first event is its full state; later events carry only the top-level keys that

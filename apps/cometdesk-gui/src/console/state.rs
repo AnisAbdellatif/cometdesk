@@ -31,7 +31,9 @@ pub(super) struct Audio {
 pub(super) struct Typing {
     pub(super) total: usize,
     pub(super) done: Arc<AtomicUsize>,
-    pub(super) task: JoinHandle<Result<(), String>>,
+    pub(super) task: JoinHandle<()>,
+    /// Outcome, sent before the task wakes the UI.
+    pub(super) result: tokio::sync::oneshot::Receiver<Result<(), String>>,
 }
 
 /// A region being picked: the drag's start (once it began) and the pointer now.
@@ -52,6 +54,8 @@ pub(super) enum Confirm {
     /// Install / update / repair the bridge on the Comet; holds the action's name.
     BridgeSetup(String),
     Video(VideoChange),
+    /// Delete this virtual media image from the device.
+    DeleteImage(String),
 }
 
 /// A device-wide video setting the user asked to change.

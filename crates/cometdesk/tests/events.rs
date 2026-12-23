@@ -185,7 +185,20 @@ async fn expired_token_on_ws_relogs_in_once() {
 }
 
 #[tokio::test]
-async fn ws_without_relogin_is_unauthorized() {
+async fn refused_relogin_ends_the_session() {
+    let dev = MockDevice::start(Config::default()).await;
+    let es = start(&dev, true).await;
+    let mut conn = es.conn_state();
+    wait(&mut conn, connected).await;
+    dev.change_password();
+    dev.expire_token();
+    dev.drop_sockets();
+    wait(&mut conn, |c| matches!(c, ConnState::LoginRequired(_))).await;
+    assert_eq!(dev.logins(), 2);
+}
+
+#[tokio::test]
+async fn ws_without_relogin_needs_a_login() {
     let dev = MockDevice::start(Config {
         twofa: true,
         ..Default::default()
@@ -195,7 +208,7 @@ async fn ws_without_relogin_is_unauthorized() {
     dev.expire_token();
     assert!(matches!(
         s.ws_connect("api/ws").await,
-        Err(Error::Unauthorized)
+        Err(Error::LoginRequired(_))
     ));
 }
 

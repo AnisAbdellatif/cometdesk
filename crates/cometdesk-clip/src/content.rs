@@ -55,6 +55,13 @@ impl Content {
                 for p in paths {
                     h.update(p.as_os_str().as_encoded_bytes());
                     h.update(b"\0");
+                    // An edited file copied again is new. Only on Windows, where the clipboard
+                    // is read after a change: elsewhere every save would look like a copy.
+                    if cfg!(windows)
+                        && let Ok(m) = std::fs::metadata(p)
+                    {
+                        h.update(format!("{} {:?}", m.len(), m.modified().ok()));
+                    }
                 }
             }
         }
@@ -142,8 +149,9 @@ impl Dedup {
         self.last = Some(key);
     }
 
-    /// Forget the last content, e.g. after reconnecting, so the current clipboard is
-    /// offered again.
+    /// Forget the last content because it was discarded instead of sent, so that copying it
+    /// again counts as new. Whatever is on the clipboard at the next read is new too: only for
+    /// callers that read it after a change, not on every tick.
     pub fn reset(&mut self) {
         self.last = None;
     }

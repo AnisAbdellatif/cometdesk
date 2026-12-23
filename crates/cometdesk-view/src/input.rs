@@ -257,6 +257,26 @@ impl InputMapper {
         });
     }
 
+    /// Releases only what was pressed here: something else is typing on the target, and
+    /// `ReleaseAll` would lift its Shift too.
+    pub fn release_held(&mut self, out: &mut Vec<HidCommand>) {
+        out.extend(self.held_keys.drain(..).map(|code| HidCommand::Key {
+            code,
+            pressed: false,
+        }));
+        out.extend(
+            self.held_buttons
+                .drain(..)
+                .map(|button| HidCommand::Button {
+                    button,
+                    pressed: false,
+                }),
+        );
+        self.under_meta.clear();
+        self.metas_held = 0;
+        self.wheel.reset();
+    }
+
     /// Window lost focus: nothing may stay pressed on the target.
     pub fn focus_lost(&mut self, out: &mut Vec<HidCommand>) {
         self.held_keys.clear();
@@ -281,6 +301,18 @@ mod tests {
 
     fn key(code: &'static str, pressed: bool) -> HidCommand {
         HidCommand::Key { code, pressed }
+    }
+
+    #[test]
+    fn release_held_lifts_only_what_is_down() {
+        let mut m = mapper();
+        m.held_keys.push("KeyA");
+        let mut out = vec![];
+        m.release_held(&mut out);
+        assert_eq!(out, [key("KeyA", false)]);
+        out.clear();
+        m.release_held(&mut out);
+        assert!(out.is_empty());
     }
 
     #[test]

@@ -17,6 +17,11 @@ STAGE=target/dmg
 APP=$STAGE/dmg-root/$NAME.app
 
 scripts/build-agents.sh
+# Released images must have it; local ones may go without.
+if [ -n "${GITHUB_ACTIONS:-}" ] && [ ! -s dist/agents/windows-x86_64.exe ]; then
+	echo "dist/agents/windows-x86_64.exe is missing: set COMETDESK_WINDOWS_AGENT" >&2
+	exit 1
+fi
 cargo build --release -q -p cometdesk-gui
 
 rm -rf "$STAGE"

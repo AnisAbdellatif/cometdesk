@@ -24,6 +24,7 @@ mod supervise;
 mod tests;
 mod types;
 mod update;
+mod writer;
 
 pub use bridge::ClipBridge;
 pub use settings::Settings;
@@ -69,11 +70,20 @@ impl LocalClipboard {
         self.dedup.observe_local(content.key()).then_some(content)
     }
 
+    /// The item [`poll`](Self::poll) just returned was not sent: copying it again is new.
+    /// Only where the change counter still holds back what is on the clipboard now; elsewhere
+    /// the key does that, and dropping it would send the item as soon as sending is possible.
+    pub(super) fn forget(&mut self) {
+        if cfg!(target_os = "macos") {
+            self.dedup.reset();
+        }
+    }
+
     pub(super) async fn apply(&mut self, content: Content) {
         self.dedup.applied(content.key());
         let r = tokio::task::spawn_blocking(move || {
             let mut clip = arboard::Clipboard::new()?;
-            match content {
+            let set = match content {
                 Content::Text(t) => clip.set_text(t),
                 Content::Files(paths) => clip.set().file_list(&paths),
                 Content::Image {
@@ -85,11 +95,13 @@ impl LocalClipboard {
                     height: height as usize,
                     bytes: rgba.into(),
                 }),
-            }
+            };
+            // Our own write is not a change to look at.
+            set.map(|()| pasteboard::change_count())
         })
         .await;
         match r {
-            Ok(Ok(())) => {}
+            Ok(Ok(count)) => self.last_count = Some(count),
             Ok(Err(e)) => tracing::warn!(%e, "cannot set the clipboard"),
             Err(e) => tracing::warn!(%e, "clipboard task failed"),
         }

@@ -17,11 +17,9 @@ use std::time::{Duration, Instant};
 pub const EV_KEY: u8 = 1;
 pub const EV_MOUSE_BUTTON: u8 = 2;
 pub const EV_MOUSE_MOVE: u8 = 3;
-pub const EV_MOUSE_RELATIVE: u8 = 4;
 pub const EV_MOUSE_WHEEL: u8 = 5;
 
 const FLAG_PRESSED: u8 = 0b01;
-const FLAG_FINISH: u8 = 0b10;
 const MAX_NAME: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -62,15 +60,6 @@ pub fn encode_key(code: &str, pressed: bool) -> Vec<u8> {
     named(EV_KEY, if pressed { FLAG_PRESSED } else { 0 }, code)
 }
 
-/// Key event with the `finish` flag (used by kvmd for the last key of a shortcut).
-pub fn encode_key_finish(code: &str, pressed: bool) -> Vec<u8> {
-    named(
-        EV_KEY,
-        FLAG_FINISH | if pressed { FLAG_PRESSED } else { 0 },
-        code,
-    )
-}
-
 pub fn encode_button(button: MouseButton, pressed: bool) -> Vec<u8> {
     named(
         EV_MOUSE_BUTTON,
@@ -89,10 +78,6 @@ pub fn encode_move(x: i16, y: i16) -> Vec<u8> {
 
 pub fn encode_wheel(dx: i8, dy: i8) -> Vec<u8> {
     vec![EV_MOUSE_WHEEL, 0, dx as u8, dy as u8]
-}
-
-pub fn encode_relative(dx: i8, dy: i8) -> Vec<u8> {
-    vec![EV_MOUSE_RELATIVE, 0, dx as u8, dy as u8]
 }
 
 /// Maps a normalized coordinate (0.0 = left/top edge, 1.0 = right/bottom edge) to the
@@ -327,7 +312,6 @@ mod tests {
     fn key_frames() {
         assert_eq!(encode_key("KeyA", true), b"\x01\x01KeyA");
         assert_eq!(encode_key("ShiftLeft", false), b"\x01\x00ShiftLeft");
-        assert_eq!(encode_key_finish("Delete", true), b"\x01\x03Delete");
     }
 
     #[test]
@@ -342,7 +326,6 @@ mod tests {
         assert_eq!(encode_move(-32768, 32767), [3, 0x80, 0x00, 0x7f, 0xff]);
         assert_eq!(encode_move(1, -2), [3, 0, 1, 0xff, 0xfe]);
         assert_eq!(encode_wheel(0, -5), [5, 0, 0, 0xfb]);
-        assert_eq!(encode_relative(127, -127), [4, 0, 0x7f, 0x81]);
     }
 
     #[test]

@@ -2,6 +2,7 @@
 # Removes cometdesk-bridge and its USB network function from a Comet. Run on the device.
 # Restarting kvmd-otg re-enumerates USB: the target's keyboard and mouse drop for a moment.
 set -u
+trap '' HUP # a closed terminal must not stop it while kvmd-otg restarts (see setup.sh)
 # reload_nginx: HUP the nginx master named by kvmd's pidfile. /run/kvmd is writable by the
 # kvmd account, so only trust a regular file holding a number that names an nginx process.
 reload_nginx() {

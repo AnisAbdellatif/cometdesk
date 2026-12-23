@@ -236,6 +236,14 @@ pub(crate) fn view(
         mapper: InputMapper::new(keys, scroll),
         title: format!("cometdesk {}", session.host()),
         render,
+        // The device turns WebRTC video itself.
+        rotation: match transport.for_codec(prefer) {
+            Transport::Direct => (config.orientation)
+                .and_then(Orientation::from_degrees)
+                .unwrap_or_default()
+                .degrees(),
+            _ => 0,
+        },
         bench,
     };
     let result = viewer::run(parts);
@@ -259,13 +267,7 @@ pub(crate) async fn probe(
 
     let events = EventSession::spawn(session.clone(), EventOptions::default());
     let mut sub = events.subscribe();
-    let mut conn = events.conn_state();
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        conn.wait_for(|s| *s == cometdesk::events::ConnState::Connected),
-    )
-    .await
-    .context("event socket did not connect")??;
+    commands::wait_connected(&events).await?;
     println!("event socket connected");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     while let Ok(Ok(ev)) = tokio::time::timeout_at(deadline, sub.recv()).await {

@@ -154,10 +154,6 @@ pub fn translate(code: KeyCode, opts: KeyOptions) -> Option<&'static str> {
     code_name(code)
 }
 
-pub fn is_meta(name: &str) -> bool {
-    matches!(name, "MetaLeft" | "MetaRight")
-}
-
 /// Whether this physical key is a Meta/Super (Command) key, before any `translate`. With
 /// `swap_cmd_ctrl` the translated name is `ControlLeft`/`ControlRight`, so meta detection has
 /// to look at the physical code.
@@ -269,7 +265,6 @@ mod tests {
 
     #[test]
     fn modifier_classification() {
-        assert!(is_meta("MetaLeft") && !is_meta("ControlLeft"));
         assert!(is_modifier("ShiftRight") && !is_modifier("KeyA"));
     }
 

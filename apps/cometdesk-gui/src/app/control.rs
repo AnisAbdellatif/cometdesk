@@ -221,10 +221,7 @@ impl App {
                 return ok();
             }
             "quit" => {
-                if let Some(c) = self.console.take() {
-                    c.disconnect();
-                }
-                el.exit();
+                el.exit(); // `App::shutdown` disconnects and waits for the logout
                 return ok();
             }
             "screenshot" => {

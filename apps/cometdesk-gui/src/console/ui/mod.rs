@@ -38,13 +38,20 @@ impl Console {
                 .map(|f| f.path().to_owned())
                 .collect()
         });
-        let mut dropped = dropped;
-        dropped.append(&mut self.picked_files.lock().unwrap());
         if !dropped.is_empty() {
             if self.inserts_via_agent() {
                 self.send_files(dropped);
             } else if self.caps.supports(Feature::Msd) {
                 self.media.dropped(dropped);
+            }
+        }
+        let picked = std::mem::take(&mut *self.picked_files.lock().unwrap());
+        if !picked.is_empty() {
+            // Never to virtual media, unlike dropped files: they were picked for the agent.
+            if self.inserts_via_agent() {
+                self.send_files(picked);
+            } else {
+                self.notify("The agent is not connected: files not sent".into());
             }
         }
         if let Some(notes) = self.clip.as_ref().map(ClipBridge::take_notes) {
@@ -84,9 +91,7 @@ impl Console {
                 Ok(info) => {
                     let new_transport = super::video::transport_for_mode(info.mode);
                     let transport_changed = new_transport != self.transport;
-                    // WebRTC sources get the angle in their handshake: restart to apply it.
-                    let rotated = info.orientation != self.video_info.orientation
-                        && new_transport != Transport::Direct;
+                    let rotated = info.orientation != self.video_info.orientation;
                     let codec_changed = info.codec != self.video_info.codec;
                     let mode_changed = info.mode != self.video_info.mode;
                     // Venc and latency changes restart the device-side encoder; the existing
@@ -96,6 +101,9 @@ impl Console {
                     self.transport = new_transport;
                     self.video_info = info;
                     self.video_info_rx = None;
+                    // WebRTC sources get the angle in their handshake: restart to apply it.
+                    let rotated =
+                        rotated && self.transport.for_codec(self.codec()) != Transport::Direct;
                     if transport_changed || rotated || codec_changed || encoder_restarted {
                         self.stream = None;
                         self.start_stream();

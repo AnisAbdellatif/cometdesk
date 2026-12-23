@@ -31,7 +31,7 @@ impl<S: Fn(BridgeState), W: Fn() + Send + Sync> Run<'_, S, W> {
                         break;
                     }
                     Err((req, e)) => {
-                        drop_batch(req.batch, &mut self.batches, &mut self.queue);
+                        drop_batch(&mut self.ep, req.batch, &mut self.batches, &mut self.queue);
                         let _ = req.reply.send(Err(e));
                     }
                 }
@@ -95,7 +95,12 @@ impl<S: Fn(BridgeState), W: Fn() + Send + Sync> Run<'_, S, W> {
                             .notes
                             .send(Note::Info(format!("Copied files not sent: {e}")));
                     }
-                    drop_batch(a.req.batch, &mut self.batches, &mut self.queue);
+                    drop_batch(
+                        &mut self.ep,
+                        a.req.batch,
+                        &mut self.batches,
+                        &mut self.queue,
+                    );
                 }
             }
             let _ = a.req.reply.send(result);
@@ -127,10 +132,14 @@ impl<S: Fn(BridgeState), W: Fn() + Send + Sync> Run<'_, S, W> {
             }
             _ => Err("the GUI does not take files from the target".to_string()),
         };
-        if let Err(e) = refused
-            && let Err(e) = self.ep.send_file_result(id, Err(e))
-        {
-            return Some(End::Lost(e.to_string(), true));
+        if let Err(e) = refused {
+            if purpose == Purpose::Save {
+                let _ = self.notes.send(Note::Info(format!("Download failed: {e}")));
+                (self.wake)();
+            }
+            if let Err(e) = self.ep.send_file_result(id, Err(e)) {
+                return Some(End::Lost(e.to_string(), true));
+            }
         }
         None
     }
@@ -188,6 +197,14 @@ impl<S: Fn(BridgeState), W: Fn() + Send + Sync> Run<'_, S, W> {
             .is_some_and(|t| t.elapsed() > FILE_FINISH_TIMEOUT)
             && let Some(a) = self.active.take()
         {
+            // It may still finish it: a file nobody waits for must not stay staged.
+            let _ = self.ep.send_file_cancel(a.sender.id);
+            drop_batch(
+                &mut self.ep,
+                a.req.batch,
+                &mut self.batches,
+                &mut self.queue,
+            );
             a.fail("the agent did not confirm the file");
             (self.wake)();
         }
@@ -267,14 +284,18 @@ fn start_file(ep: &mut Endpoint, req: FileRequest) -> Result<ActiveFile, (FileRe
     }
 }
 
-/// Gives up on the rest of a clipboard batch: nothing is put on the target's clipboard.
+/// Gives up on a clipboard batch: nothing is put on the target's clipboard, and the agent
+/// deletes the files it already staged, which count against its limits.
 fn drop_batch(
+    ep: &mut Endpoint,
     batch: Option<u32>,
     batches: &mut HashMap<u32, Batch>,
     queue: &mut VecDeque<FileRequest>,
 ) {
     if let Some(b) = batch {
-        batches.remove(&b);
+        for id in batches.remove(&b).into_iter().flat_map(|b| b.ids) {
+            let _ = ep.send_file_cancel(id);
+        }
         queue.retain(|r| r.batch != Some(b));
     }
 }
@@ -287,7 +308,7 @@ fn stream_file(
     queue: &mut VecDeque<FileRequest>,
 ) -> Option<ActiveFile> {
     if a.req.progress.cancel.load(Ordering::Relaxed) {
-        drop_batch(a.req.batch, batches, queue);
+        drop_batch(ep, a.req.batch, batches, queue);
         a.sender.cancel(ep);
         let _ = a.req.reply.send(Err("cancelled".into()));
         return None;
@@ -302,7 +323,7 @@ fn stream_file(
             Some(a)
         }
         Err(e) => {
-            drop_batch(a.req.batch, batches, queue);
+            drop_batch(ep, a.req.batch, batches, queue);
             a.fail(e);
             None
         }

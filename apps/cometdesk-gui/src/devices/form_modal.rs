@@ -4,14 +4,16 @@
 
 use egui::{Color32, CornerRadius, FontFamily, FontId, Sense, Stroke, Vec2};
 
-use super::{ConnectRequest, DevicesUi};
+use super::DevicesUi;
 use crate::store::TargetOs;
 use crate::theme;
 
 impl DevicesUi {
-    /// Add/Edit device form shown as a centered modal dialog.
-    pub(super) fn form_modal(&mut self, ctx: &egui::Context) -> Option<ConnectRequest> {
-        let form = self.form.as_mut()?;
+    /// Add/Edit device form shown as a centered modal dialog. Saving also connects.
+    pub(super) fn form_modal(&mut self, ctx: &egui::Context) {
+        let Some(form) = self.form.as_mut() else {
+            return;
+        };
         let mut save = false;
         let mut cancel = false;
         let is_editing = form.editing.is_some();
@@ -190,37 +192,25 @@ impl DevicesUi {
 
         if cancel {
             self.form = None;
-            return None;
+            return;
         }
         if !save {
-            return None;
+            return;
         }
 
-        let mut form = self.form.take()?;
+        let Some(mut form) = self.form.take() else {
+            return;
+        };
         form.device.host = cometdesk::client::normalize_host(&form.device.host);
         form.device.user = form.device.user.trim().to_owned();
-        if let Some(i) = form.editing {
-            if let Some(old) = self.store.devices.get(i)
-                && (old.host != form.device.host || old.user != form.device.user)
-            {
-                self.forget_password(old.clone());
-            }
-            self.store.remove(i);
-        }
+        // Set when the keychain account changes with the address or user.
+        let old = form
+            .editing
+            .and_then(|i| self.store.remove(i))
+            .filter(|old| old.host != form.device.host || old.user != form.device.user);
         self.store.upsert(form.device.clone());
-        if !form.password.is_empty() && form.remember {
-            self.save_password(form.device.clone(), form.password.clone());
-        }
         self.save();
-        if form.password.is_empty() {
-            self.connect(form.device);
-            None
-        } else {
-            Some(ConnectRequest {
-                device: form.device,
-                password: form.password,
-                totp: None,
-            })
-        }
+        let typed = (!form.password.is_empty()).then_some(form.password);
+        self.connect_edited(form.device, old, typed, form.remember);
     }
 }

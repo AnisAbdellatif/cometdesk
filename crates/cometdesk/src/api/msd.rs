@@ -134,8 +134,13 @@ impl Session {
             async move {
                 let mut buf = vec![0u8; CHUNK];
                 let n = match file.read(&mut buf).await {
-                    Ok(0) => return None,
-                    Ok(n) => n,
+                    Ok(0) if sent == total => return None,
+                    Ok(n) if n > 0 && sent + n as u64 <= total => n,
+                    // The announced Content-Length no longer matches.
+                    Ok(_) => {
+                        let e = std::io::Error::other("the file changed size during the upload");
+                        return Some((Err(e), (file, sent)));
+                    }
                     Err(e) => return Some((Err(e), (file, sent))),
                 };
                 buf.truncate(n);
@@ -149,6 +154,7 @@ impl Session {
                 "msd/write",
                 &[("prefix", ""), ("image", image), ("remove_incomplete", "1")],
                 reqwest::Body::wrap_stream(body),
+                total,
             )
             .await
             .map_err(|e| match e {

@@ -13,7 +13,7 @@ mod ws;
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -80,6 +80,7 @@ pub(crate) struct State {
     pub media_sessions: AtomicU32,
     pub media_frames: AtomicU32,
     pub logins: AtomicU32,
+    pub password_changed: AtomicBool,
     pub polls: AtomicU32,
     pub issued: AtomicU32,
     pub calls: Mutex<Vec<Call>>,
@@ -145,6 +146,7 @@ impl MockDevice {
             media_sessions: AtomicU32::new(0),
             media_frames: AtomicU32::new(0),
             logins: AtomicU32::new(0),
+            password_changed: AtomicBool::new(false),
             polls: AtomicU32::new(0),
             issued: AtomicU32::new(0),
             calls: Mutex::new(Vec::new()),
@@ -188,6 +190,11 @@ impl MockDevice {
 
     pub fn expire_token(&self) {
         self.state.tokens.lk().clear();
+    }
+
+    /// From now on the known password is refused.
+    pub fn change_password(&self) {
+        self.state.password_changed.store(true, Ordering::SeqCst);
     }
 
     pub fn logins(&self) -> u32 {

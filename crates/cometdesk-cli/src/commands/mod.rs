@@ -23,5 +23,6 @@ pub use self::fixtures::record_fixtures;
 pub use self::info::{info, snapshot};
 pub use self::msd::{msd_mount, msd_remove, msd_status, msd_unmount, msd_upload};
 pub use self::type_text::type_text;
+pub(crate) use self::util::wait_connected;
 pub use self::video::{codec, latency_mode, orientation, quality, venc_mode, video_mode};
 pub use self::wol::{wake, wol_list};

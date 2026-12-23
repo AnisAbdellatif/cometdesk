@@ -5,7 +5,7 @@ use cometdesk::api::bridge::Health;
 use cometdesk_clip::PastePref;
 
 use super::state::Confirm;
-use super::{Console, ConsoleAction, debug_view};
+use super::{Console, ConsoleAction};
 use crate::app::UserEvent;
 use crate::clipsync::{BridgeState, ClipBridge, Settings as ClipSettings};
 use crate::store::{self, ClipDirection, TargetOs};
@@ -30,6 +30,7 @@ impl Console {
 
     pub(super) fn start_clip(&mut self, secret: cometdesk_clip::Secret) {
         let proxy = self.proxy.clone();
+        self.clip_secret = Some(secret.clone());
         self.clip = Some(ClipBridge::spawn(
             &self.rt,
             self.session.clone(),
@@ -46,6 +47,7 @@ impl Console {
         self.rt
             .spawn_blocking(move || store::delete_clip_secret(&device));
         self.clip = None;
+        self.clip_secret = None;
         self.notify("Clipboard pairing removed".into());
     }
 
@@ -61,12 +63,8 @@ impl Console {
 
     pub(super) fn clip_menu(&mut self, ui: &mut egui::Ui) -> ConsoleAction {
         let mut action = ConsoleAction::None;
-        let needs_device =
-            self.bridge_action().is_some() || debug_view().as_deref() == Some("panel-target");
+        let needs_device = self.bridge_action().is_some();
         let (state_text, tint) = match self.clip.as_ref().map(ClipBridge::state) {
-            _ if debug_view().as_deref() == Some("panel-target") => {
-                ("Needs repair", Some(theme::WARN))
-            }
             _ if self.setup.progress().is_some() => ("Setting up…", Some(theme::WARN)),
             Some(_) if needs_device => ("Needs repair", Some(theme::WARN)),
             None => ("Off", None),
@@ -163,21 +161,22 @@ impl Console {
                             p.to_owned()
                         } else {
                             match self.setup.health() {
-                                None => "Checking the Comet…".to_string(),
+                                None => match self.setup.check_error() {
+                                    Some(e) => format!("Cannot check the bridge: {e}"),
+                                    None => "Checking the Comet…".to_string(),
+                                },
                                 Some(Health::Ok) => {
                                     let fw = self
                                         .setup
                                         .status()
                                         .and_then(|s| s.firmware)
-                                        .unwrap_or_else(|| "1.8.2".into());
+                                        .unwrap_or_else(|| "unknown".into());
                                     format!("Bridge ready · fw {fw}")
                                 }
                                 Some(h) => health_text(&h).to_string(),
                             }
                         };
-                        let target_val = if debug_view().as_deref() == Some("panel-target") {
-                            "workstation (Linux)".to_string()
-                        } else if let Some((hello, _)) = self.agent() {
+                        let target_val = if let Some((hello, _)) = self.agent() {
                             format!("{} ({})", hello.name, hello.os)
                         } else if let Some(state) = self.clip.as_ref().map(ClipBridge::state) {
                             state.label().to_string()
@@ -263,9 +262,7 @@ impl Console {
                         }
 
                         // Linux paste preference if target is Linux
-                        if self.device.target == TargetOs::Linux
-                            && debug_view().as_deref() != Some("panel-target")
-                        {
+                        if self.device.target == TargetOs::Linux {
                             ui.label(
                                 egui::RichText::new("Insert clipboard pastes with:")
                                     .font(egui::FontId::new(12.0, theme::bold_family()))
@@ -301,17 +298,15 @@ impl Console {
                         };
                         if theme::secondary_button(ui, setup_label, 36.0, true)
                             .on_hover_text(
-                                "Reinstalls the agent on the target with a new pairing code",
+                                "Installs the agent on the target with the current pairing code, \
+                                 if there is one. For a new code, use Forget pairing first",
                             )
                             .clicked()
                         {
                             self.start_target_setup();
                         }
 
-                        if self.clip.is_some()
-                            && debug_view().as_deref() != Some("panel-target")
-                            && ui.add(theme::ghost("Forget pairing")).clicked()
-                        {
+                        if self.clip.is_some() && ui.add(theme::ghost("Forget pairing")).clicked() {
                             self.forget_clipboard_pairing();
                         }
                     });

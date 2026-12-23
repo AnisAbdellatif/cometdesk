@@ -51,9 +51,7 @@ impl DevicesUi {
                 remember,
                 ..
             } => {
-                if remember {
-                    self.save_password(device.clone(), password.clone());
-                }
+                self.save_password(device.clone(), remember.then(|| password.clone()));
                 Some(ConnectRequest {
                     device,
                     password,

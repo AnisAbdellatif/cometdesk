@@ -30,11 +30,16 @@ impl Console {
         );
         let (text, color) = self.status();
         // Fixed width: a status change must not shift the controls under the pointer.
-        ui.allocate_ui_with_layout(
-            egui::vec2(STATUS_WIDTH, 32.0),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| theme::status_dot(ui, color, &text),
-        );
+        let status = ui
+            .allocate_ui_with_layout(
+                egui::vec2(STATUS_WIDTH, 32.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| theme::status_dot(ui, color, &text),
+            )
+            .response;
+        if let Some(reason) = self.status_reason() {
+            status.on_hover_text(reason);
+        }
         theme::vdivider(ui, 20.0);
 
         // Do things on the target.
@@ -247,7 +252,7 @@ impl Console {
                 .on_hover_text("Search every action (Right Cmd + K)")
                 .clicked()
             {
-                self.palette = Some(String::new());
+                self.open_palette();
             }
         });
         action

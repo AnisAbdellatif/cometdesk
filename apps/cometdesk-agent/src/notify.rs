@@ -177,6 +177,8 @@ fn bind_windows(token_path: PathBuf, tries: usize) -> Result<InstanceGuard, Bind
                     std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300))
                 {
                     let _ = stream.write_all(format!("ping\n{tok}\n").as_bytes());
+                    // The server answers only once it has read to the end.
+                    let _ = stream.shutdown(std::net::Shutdown::Write);
                     let mut resp = String::new();
                     stream
                         .set_read_timeout(Some(Duration::from_millis(300)))

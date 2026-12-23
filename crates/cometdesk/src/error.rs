@@ -28,6 +28,9 @@ pub enum Error {
     TwoStepRejected,
     #[error("not logged in (token rejected and no way to log in again)")]
     Unauthorized,
+    /// The token expired and the saved login cannot get a new one: only a new login helps.
+    #[error("log in again: {0}")]
+    LoginRequired(String),
     #[error("{0} is not supported by this device")]
     Unsupported(&'static str),
     #[error("device returned HTTP {status}: {message}")]

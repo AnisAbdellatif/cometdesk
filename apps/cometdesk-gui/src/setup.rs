@@ -7,6 +7,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use cometdesk::Session;
 use cometdesk::api::bridge::{self, BridgeStatus, Health};
@@ -16,6 +17,8 @@ use tokio::runtime::Handle;
 struct Inner {
     checked: bool,
     status: Option<BridgeStatus>,
+    /// Why the last check got no answer.
+    check_error: Option<String>,
     /// Progress line while setup runs.
     running: Option<String>,
     /// Outcome of the last setup run, for the UI to show once.
@@ -42,22 +45,40 @@ impl BridgeSetup {
         s
     }
 
-    /// Refreshes the status in the background.
-    /// Refreshes the status in the background. When the bridge is healthy but holds older
-    /// agent programs than this app bundles, uploads them quietly (no USB restart, so no
-    /// need to ask): targets then get the current agent when they (re)install it.
+    /// Refreshes the status in the background, trying up to 3 times. When the bridge is
+    /// healthy but holds older agent programs than this app bundles, uploads them quietly (no
+    /// USB restart, so no need to ask): targets then get the current agent when they
+    /// (re)install it.
     pub fn check(&self) {
         let this = self.clone();
         self.rt.spawn(async move {
-            let mut status = this.session.bridge_status().await;
-            if let Ok(Some(st)) = &status
+            let mut attempt = 1;
+            let mut status = loop {
+                match this.session.bridge_status().await {
+                    Ok(s) => break s,
+                    Err(e) => {
+                        tracing::warn!(%e, attempt, "cannot read the bridge status");
+                        if attempt == 3 {
+                            this.inner.lock().unwrap().check_error = Some(e.to_string());
+                            (this.wake)();
+                            return;
+                        }
+                    }
+                }
+                attempt += 1;
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            };
+            if let Some(st) = &status
                 && bridge::health(Some(st)) == Health::Ok
                 && let Some(dir) = agents_dir()
             {
                 match bridge::sync_agents(&this.session, &dir, st).await {
                     Ok(up) if !up.is_empty() => {
                         tracing::info!(agents = ?up, "updated the agent programs on the Comet");
-                        status = this.session.bridge_status().await;
+                        match this.session.bridge_status().await {
+                            Ok(s) => status = s,
+                            Err(e) => tracing::warn!(%e, "cannot read the bridge status"),
+                        }
                     }
                     Ok(_) => {}
                     Err(e) => tracing::warn!(%e, "cannot update the agent programs on the Comet"),
@@ -66,19 +87,22 @@ impl BridgeSetup {
             {
                 let mut i = this.inner.lock().unwrap();
                 i.checked = true;
-                match status {
-                    Ok(s) => i.status = s,
-                    Err(e) => tracing::warn!(%e, "cannot read the bridge status"),
-                }
+                i.check_error = None;
+                i.status = status;
             }
             (this.wake)();
         });
     }
 
-    /// `None` until the first check finished.
+    /// `None` until a check got an answer.
     pub fn health(&self) -> Option<Health> {
         let i = self.inner.lock().unwrap();
         i.checked.then(|| bridge::health(i.status.as_ref()))
+    }
+
+    /// Why the last check got no answer.
+    pub fn check_error(&self) -> Option<String> {
+        self.inner.lock().unwrap().check_error.clone()
     }
 
     pub fn status(&self) -> Option<BridgeStatus> {

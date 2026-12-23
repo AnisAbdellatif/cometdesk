@@ -17,7 +17,7 @@ Replies are `{"ok":true,...}` or `{"ok":false,"error":"..."}`.
 |---|---|---|
 | `status` | | screen (`devices`/`connecting`/`console`), window and video size, connection, typing progress, last notice |
 | `devices` | | saved device names |
-| `connect` / `disconnect` / `quit` | `name` (name or host) | connect only starts; poll `status` |
+| `connect` / `disconnect` / `quit` | `name` (name or host) | connect only starts; poll `status`. `disconnect` also cancels a connect in progress |
 | `screenshot` | `path`? | PNG of the app window (video + UI) |
 | `snapshot` | `path`? | the device's JPEG of the target |
 | `ocr` | `path`? | snapshot plus `text` (macOS Vision) |

@@ -4,7 +4,7 @@
 use cometdesk_clip::SessionState;
 
 use crate::console::menus::widgets::menu_button_item;
-use crate::console::{Console, ConsoleAction, debug_view};
+use crate::console::{Console, ConsoleAction};
 use crate::store::TargetOs;
 use crate::theme;
 
@@ -16,18 +16,15 @@ impl Console {
         let locked = self
             .agent()
             .is_some_and(|(_, i)| matches!(i.session, SessionState::Locked));
-        let debug_target = debug_view().as_deref() == Some("panel-target");
         if locked {
             theme::attention_banner(ui, "The target is locked (lock screen).");
-        } else if debug_target || (self.clip.is_some() && self.bridge_action().is_some()) {
+        } else if self.clip.is_some() && self.bridge_action().is_some() {
             theme::attention_banner(ui, "Clipboard needs attention. Open Clipboard below.");
         }
         if self.clip_menu(ui) != ConsoleAction::None {
             changed = true;
         }
-        let show_agent_actions =
-            self.inserts_via_agent() || debug_view().as_deref() == Some("panel-target");
-        if show_agent_actions {
+        if self.inserts_via_agent() {
             let btn_w = ((ui.available_width() - 8.0) * 0.5).floor();
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -80,10 +77,7 @@ impl Console {
                     for os in TargetOs::ALL {
                         let on = self.device.target == os;
                         if menu_button_item(ui, os.label(), None).clicked() && !on {
-                            self.device.target = os;
-                            let iso = self.mapper.keys.iso_fix;
-                            self.mapper.keys = self.device.target.key_options(iso);
-                            changed = true;
+                            self.set_target(os);
                             ui.close();
                         }
                     }

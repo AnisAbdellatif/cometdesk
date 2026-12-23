@@ -8,7 +8,12 @@ use winit::window::Fullscreen;
 
 use super::App;
 use crate::actions::Shortcut;
-use crate::console::ConsoleAction;
+use crate::console::{Console, ConsoleAction};
+use crate::store::SavedDevice;
+
+/// Repaint interval of an animation while the window is hidden: drawing is not held back by
+/// the display then, and would keep a CPU core busy.
+const HIDDEN_REPAINT: Duration = Duration::from_millis(250);
 
 impl App {
     fn pixels_per_point(&self) -> f32 {
@@ -46,6 +51,13 @@ impl App {
         self.egui_ctx
             .layer_id_at(pos)
             .is_some_and(|layer| layer.order != egui::Order::Background)
+    }
+
+    /// The open console, if it is for `device`.
+    pub(super) fn console_of(&mut self, device: &SavedDevice) -> Option<&mut Console> {
+        self.console
+            .as_mut()
+            .filter(|c| c.device.host == device.host && c.device.user == device.user)
     }
 
     pub(super) fn set_title(&self) {
@@ -126,7 +138,9 @@ impl App {
             });
             state.handle_platform_output(window, std::mem::take(&mut output.platform_output));
             if let Some(vp) = output.viewport_output.get(&egui::ViewportId::ROOT) {
-                if vp.repaint_delay.is_zero() {
+                if self.occluded && vp.repaint_delay < HIDDEN_REPAINT {
+                    self.egui_repaint_at = Some(Instant::now() + HIDDEN_REPAINT);
+                } else if vp.repaint_delay.is_zero() {
                     self.egui_dirty = true;
                     window.request_redraw();
                 } else if vp.repaint_delay < Duration::from_secs(3600) {
@@ -155,6 +169,10 @@ impl App {
         match action {
             ConsoleAction::None => {}
             ConsoleAction::Disconnect => {
+                // Also cancels a connect in progress (control socket).
+                self.connect_attempt += 1;
+                self.connecting = None;
+                self.devices.looking_up = None;
                 if let Some(c) = self.console.take() {
                     c.disconnect();
                 }

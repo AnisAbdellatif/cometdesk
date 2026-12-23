@@ -170,7 +170,8 @@ Installed with what is now `bridge/setup.sh` (removed by `bridge/remove.sh`):
 - the kvmd extra `cometdesk-bridge`;
 - `udhcpd` with no router or DNS;
 - an `iptables` chain allowing only DHCP, ICMP and TCP 47474 in from `usb0`, plus
-  `FORWARD -i usb0 -j DROP`; GL's NAT removed.
+  `FORWARD -i usb0 -j DROP`; GL's NAT removed. These rules are IPv4 only, so the init script turns
+  IPv6 off on `usb0` before bringing it up, and takes `usb0` down before removing them.
 
 - nginx without a login: `401` on `/cometdesk-bridge/status` and on the WebSocket handshake.
   With the session cookie: `101`.
@@ -194,6 +195,10 @@ Installed with what is now `bridge/setup.sh` (removed by `bridge/remove.sh`):
   `FileExistsError` and the target loses keyboard and mouse. Our override turns the camera off.
 - `kvmd-otg stop` aborts when the gadget is not bound and leaves half of it behind, which breaks the
   next start. When `usb0` does not appear, `setup.sh` removes that leftover gadget and starts again.
+- `setup.sh` and `remove.sh` ignore the terminal's hangup, and `setup.sh` failed writes to it, so
+  closing the app or losing the network while `kvmd-otg` restarts doesn't leave the target without its
+  USB keyboard and mouse. The app then doesn't see the result (run the setup again to check), and the
+  staging folder stays in `/tmp`.
 - At boot `kvmd-otg` may create `usb0` after our init script ran, so the script keeps trying for
   2 minutes.
 
@@ -204,7 +209,7 @@ What exists:
 | Piece | Where | Notes |
 |---|---|---|
 | Protocol | `crates/cometdesk-clip` | Sans-IO. Framing: `u32` BE length + one Noise message. Noise `NNpsk0_25519_ChaChaPoly_BLAKE2s`, prologue `cometdesk-clip v1`, PSK = 32-byte pairing secret; GUI is the initiator. Messages (postcard): `Hello{protocol, os, name, version}`, `Policy{agent_may_send}` (GUI → agent), `Start{id, kind, len, sha256}` + `Chunk`s (60 KiB) for text or PNG up to 16 MiB, `Ping`/`Pong`. `Dedup` suppresses echoes by a content key (text with normalized line endings; image pixels, not PNG bytes). Pairing code: 52 lowercase base32 chars. 12 unit tests. |
-| Relay v0.2 | `bridge/cometdesk_bridge.py` | Session rule: when either side connects or drops, a counterpart paired with the old connection is closed and stale bytes are dropped; a side still waiting for its first partner keeps its buffer (the GUI's handshake). `bridge/selftest.py` checks 4 scenarios on the device. |
+| Relay v0.2 | `bridge/cometdesk_bridge.py` | Session rule: when either side connects or drops, a counterpart paired with the old connection is closed and stale bytes are dropped; a side still waiting for its first partner keeps its buffer (the GUI's handshake); what a side queued is dropped if it leaves or is replaced before a partner came. `bridge/selftest.py` checks 5 scenarios, on the device or against a relay started locally (`--unix`, `--agent-host`, `--agent-port`; CI does this). |
 | Agent | `apps/cometdesk-agent` | `pair <code>` (secret in `~/.config/cometdesk-agent/pairing`, mode 0600; `%APPDATA%` on Windows), `run [--relay HOST:PORT]`, `unpair`. Blocking std, one clipboard thread owning `arboard` (X11/Wayland selection owners must stay alive). Polls: text every 0.5 s, images every 2 s when there is no text; on Windows only when `GetClipboardSequenceNumber` changes. Sends only what changes while connected, and only if the GUI's policy allows. Reconnects with backoff; drops a session silent for 45 s. While no GUI has answered, the relay is silent too, so the agent reconnects every 5 minutes in case the link died. Images over 16.7 million pixels (`MAX_ITEM`) are not sent; either side only logs it. |
 | SDK | `crates/cometdesk/src/api/bridge.rs` | `Session::bridge_status()` (`None` = not installed), `BRIDGE_WS`. |
 | GUI | `apps/cometdesk-gui/src/clipsync/`, Clipboard card in `console/clip.rs` | Card in the panel's Target tab: status of the Comet and the target, *Set up the target…* (shows the install command with the pairing code and can type it on the target), direction (*Both ways* / *To target* / *From target*, saved per device), *Pause sync*, *Set up the target again…*, *Forget pairing*. Secret in the Keychain (`clipboard-bridge:<user>@<host>`). Watches `NSPasteboard.changeCount`; never sends content flagged `org.nspasteboard.ConcealedType`/`TransientType`. Uses `/cometdesk-bridge/status` to tell "no agent" from "agent not answering" (resets after 15 s). "Type clipboard" stays as the no-agent fallback. |
@@ -224,7 +229,8 @@ enables `ring/std` unconditionally, which pulls in ring's C code.
 
 Not verified as of 2026-10-28 (later changes noted):
 - the Windows agent: it compiles for `x86_64-pc-windows-msvc` but hasn't been linked or run (CI now
-  runs clippy on it on Windows);
+  runs clippy, links it and runs its tests on Windows; the release workflow builds the exe there and
+  puts it in the dmg);
 - which session type the laptop ran (X11 or Wayland); GNOME on Wayland lacks data-control and
   falls back to XWayland;
 - concealed-content detection on the agent side (Linux `x-kde-passwordManagerHint`,
@@ -277,8 +283,8 @@ All carried by the same Noise session; `PROTOCOL` was 7 here (now 8, below).
   `CPU · RAM` and turns amber when the session is locked.
 - **Session actions**: `Power{id, action}` (lock, sleep, log off, restart, shut down) answered
   by `Ack{id, result}`. Run through `loginctl`/`systemctl`, `rundll32`/`shutdown.exe`,
-  `pmset`/`osascript`. `Ack` also answers `SetLayout{id, layout}` (GNOME `gsettings` current
-  source, else `setxkbmap` reorder; Windows `WM_INPUTLANGCHANGEREQUEST`; not on macOS).
+  `pmset`/`osascript`. `Ack` also answers `SetLayout{id, layout}` (`setxkbmap`
+  reorder, an error on GNOME, which lets only the user switch; Windows `WM_INPUTLANGCHANGEREQUEST`; not on macOS).
 - **Files**: `FileOffer{id, name, size, purpose}` → `FileData`* → `FileEnd{sha256}`, answered
   by `FileResult{id, Ok(path) | Err}`; `FileCancel` from either side. Both directions.
   The receiver (`cometdesk_clip::FileReceiver`) sanitizes the name, writes a `.part` file and

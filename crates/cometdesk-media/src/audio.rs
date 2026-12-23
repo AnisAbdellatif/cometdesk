@@ -157,7 +157,6 @@ pub fn output_devices() -> Vec<String> {
 /// Decodes Opus packets and plays them. Dropping the player stops both.
 pub struct Player {
     _stream: cpal::Stream,
-    muted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     _decoder: JoinHandle<()>,
 }
@@ -203,11 +202,9 @@ impl Player {
         let step = RATE as f32 / config.sample_rate() as f32;
 
         let ring = Arc::new(Mutex::new(Ring::default()));
-        let muted = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
 
         let cb_ring = ring.clone();
-        let cb_muted = muted.clone();
         let played = Arc::new(AtomicU64::new(0));
         let cb_played = played.clone();
         // Linear resampler state: position between `prev` and `next` source frames.
@@ -218,7 +215,6 @@ impl Player {
             .build_output_stream(
                 config.config(),
                 move |out: &mut [f32], _| {
-                    let silent = cb_muted.load(Ordering::Relaxed);
                     let out_frames = out.len() / out_channels.max(1);
                     // Fetch once, holding the lock only for the copy; resample without it.
                     let need = (out_frames as f32 * step).ceil() as usize + 2;
@@ -246,7 +242,6 @@ impl Player {
                         let l = prev[0] + (next[0] - prev[0]) * pos;
                         let r = prev[1] + (next[1] - prev[1]) * pos;
                         pos += step;
-                        let (l, r) = if silent { (0.0, 0.0) } else { (l, r) };
                         match frame.len() {
                             1 => frame[0] = (l + r) * 0.5,
                             _ => {
@@ -316,18 +311,9 @@ impl Player {
         });
         Ok(Player {
             _stream: stream,
-            muted,
             stop,
             _decoder: decoder,
         })
-    }
-
-    pub fn set_muted(&self, muted: bool) {
-        self.muted.store(muted, Ordering::Relaxed);
-    }
-
-    pub fn muted(&self) -> bool {
-        self.muted.load(Ordering::Relaxed)
     }
 }
 

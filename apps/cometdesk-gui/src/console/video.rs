@@ -1,9 +1,13 @@
 //! Device-wide video configuration reads/writes and viewer transport mapping.
 //! Entry points: `transport_for_mode`, `Console::refresh_video_info`, `Console::apply_video`.
 
+use std::time::Duration;
+
 use cometdesk::Session;
 use cometdesk::api::system::{LatencyMode, Orientation, VencMode, VideoFormat, VideoMode};
 use cometdesk_media::Transport;
+use tokio::sync::oneshot;
+use winit::event_loop::EventLoopProxy;
 
 use super::Console;
 use super::state::{VideoChange, VideoInfo};
@@ -25,19 +29,37 @@ pub(super) fn transport_for_mode(mode: Option<VideoMode>) -> Transport {
     }
 }
 
-/// Reads the device-wide video settings.
-async fn read_video_info(session: &Session) -> VideoInfo {
+/// `read`, tried up to 3 times: changing a setting restarts the streamer.
+async fn retry<T, F>(what: &str, read: impl Fn() -> F) -> Option<T>
+where
+    F: Future<Output = cometdesk::Result<T>>,
+{
+    for attempt in 1..=3 {
+        match read().await {
+            Ok(v) => return Some(v),
+            Err(e) => tracing::warn!(%e, attempt, "cannot read the {what}"),
+        }
+        if attempt < 3 {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    }
+    None
+}
+
+/// Reads the device-wide video settings. `None`: the config could not be read, and defaults
+/// in its place would switch the transport and rotation.
+async fn read_video_info(session: &Session) -> Option<VideoInfo> {
     let (cfg, st, edid, presets) = tokio::join!(
-        session.system_config(),
-        session.streamer_state(),
+        retry("video settings", || session.system_config()),
+        retry("streamer state", || session.streamer_state()),
         session.edid(),
         session.edid_presets(),
     );
-    let cfg = cfg.ok().unwrap_or_default();
+    let cfg = cfg?;
     let st = st.unwrap_or_default();
     let codec = cfg.video_format.and_then(VideoFormat::from_wire);
     let h265_supported = st.features.h265;
-    VideoInfo {
+    Some(VideoInfo {
         codec,
         h265_supported,
         mode: cfg.video_mode.as_deref().and_then(VideoMode::parse),
@@ -51,20 +73,33 @@ async fn read_video_info(session: &Session) -> VideoInfo {
         edid_presets: presets.unwrap_or_default(),
         params: st.params,
         limits: st.limits,
+    })
+}
+
+/// Reads the settings into `tx` and wakes the UI. On failure `tx` is dropped, so the console
+/// keeps the values it has.
+async fn send_video_info(
+    session: Session,
+    tx: oneshot::Sender<VideoInfo>,
+    proxy: EventLoopProxy<UserEvent>,
+) {
+    match read_video_info(&session).await {
+        Some(info) => drop(tx.send(info)),
+        None => drop(tx),
     }
+    let _ = proxy.send_event(UserEvent::Refresh);
 }
 
 impl Console {
     /// Reads the device-wide video mode and encoder settings in the background.
     pub(super) fn refresh_video_info(&mut self) {
-        let (tx, rx) = tokio::sync::oneshot::channel();
+        let (tx, rx) = oneshot::channel();
         self.video_info_rx = Some(rx);
-        let session = self.session.clone();
-        let proxy = self.proxy.clone();
-        self.rt.spawn(async move {
-            let _ = tx.send(read_video_info(&session).await);
-            let _ = proxy.send_event(UserEvent::Refresh);
-        });
+        self.rt.spawn(send_video_info(
+            self.session.clone(),
+            tx,
+            self.proxy.clone(),
+        ));
     }
 
     /// Writes a device-wide video setting, then re-reads the state. The read must follow the
@@ -72,7 +107,7 @@ impl Console {
     pub(super) fn apply_video(&mut self, change: VideoChange) {
         let session = self.session.clone();
         let proxy = self.proxy.clone();
-        let (tx, rx) = tokio::sync::oneshot::channel();
+        let (tx, rx) = oneshot::channel();
         self.video_info_rx = Some(rx);
         self.rt.spawn(async move {
             let msg = match change {
@@ -112,8 +147,8 @@ impl Console {
                     .map(|()| format!("Display: {}", p.label))
                     .map_err(|e| format!("Cannot set the display: {e}")),
             };
-            let _ = tx.send(read_video_info(&session).await);
             let _ = proxy.send_event(UserEvent::Notice(msg.unwrap_or_else(|e| e)));
+            send_video_info(session, tx, proxy).await;
         });
     }
 }

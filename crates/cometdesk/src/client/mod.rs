@@ -9,7 +9,7 @@
 //!   `POST /api/auth/two_step_complete`.
 //!
 //! A [`Session`] re-logs in once on HTTP 401 when it was created without a TOTP code (a
-//! TOTP code is single-use, so those sessions surface [`Error::Unauthorized`] instead).
+//! TOTP code is single-use, so those sessions surface [`Error::LoginRequired`] instead).
 
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -303,7 +303,8 @@ struct Inner {
     token: RwLock<String>,
     /// Credentials for re-login on 401; `None` for TOTP logins (codes are single-use).
     relogin: Option<Credentials>,
-    relogin_lock: tokio::sync::Mutex<()>,
+    /// Held during a re-login; says why it was refused, if it was.
+    relogin_failed: tokio::sync::Mutex<Option<String>>,
 }
 
 /// Request body for [`Session::request`].

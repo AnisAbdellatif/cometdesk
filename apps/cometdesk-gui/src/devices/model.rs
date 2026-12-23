@@ -60,7 +60,7 @@ pub struct DevicesUi {
     /// Password from `.env`/environment, used for the env device when the keychain has none.
     pub(super) env_password: Option<(String, String, String)>,
     /// A keychain password read is in flight for this device (connect is waiting on it).
-    pub(super) looking_up: Option<SavedDevice>,
+    pub looking_up: Option<SavedDevice>,
     pub(super) logo: Option<egui::TextureHandle>,
     /// Reachability of each saved host: when it was probed, and the answer (`None` while
     /// the probe runs).
@@ -173,11 +173,37 @@ impl DevicesUi {
     }
 
     pub(super) fn connect(&mut self, device: SavedDevice) {
+        self.connect_edited(device, None, None, true);
+    }
+
+    /// Connects after the device form: first moves the credentials saved for `old` (the device
+    /// before its address or user changed), then saves the `typed` password, or removes the
+    /// saved one unless `remember`. One task, so that the typed password wins and the session
+    /// finds the moved pairing.
+    pub(super) fn connect_edited(
+        &mut self,
+        device: SavedDevice,
+        old: Option<SavedDevice>,
+        typed: Option<String>,
+        remember: bool,
+    ) {
         self.error = None;
         self.looking_up = Some(device.clone());
         let proxy = self.proxy.clone();
         self.rt.spawn_blocking(move || {
-            let password = store::password(&device);
+            if let Some(old) = old
+                && let Err(e) = store::move_credentials(&old, &device)
+            {
+                tracing::warn!(%e, "could not move the saved password and pairing");
+            }
+            let changed = typed.is_some() || !remember;
+            let password = typed.or_else(|| store::password(&device));
+            if changed
+                && let Err(e) =
+                    store::set_password(&device, password.as_deref().filter(|_| remember))
+            {
+                tracing::warn!(%e, "could not update the password in the keychain");
+            }
             let _ = proxy.send_event(UserEvent::Password(device, password));
         });
     }
@@ -211,11 +237,12 @@ impl DevicesUi {
         }
     }
 
-    /// Saves a password in the keychain off the UI thread (fire and forget; errors are logged).
-    pub(super) fn save_password(&self, device: SavedDevice, password: String) {
+    /// Saves a password in the keychain, or removes the saved one, off the UI thread (fire and
+    /// forget; errors are logged).
+    pub(super) fn save_password(&self, device: SavedDevice, password: Option<String>) {
         self.rt.spawn_blocking(move || {
-            if let Err(e) = store::set_password(&device, &password) {
-                tracing::warn!(%e, "could not save the password in the keychain");
+            if let Err(e) = store::set_password(&device, password.as_deref()) {
+                tracing::warn!(%e, "could not update the password in the keychain");
             }
         });
     }

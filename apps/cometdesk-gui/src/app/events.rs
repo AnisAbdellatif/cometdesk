@@ -17,7 +17,7 @@ use winit::window::{Window, WindowId};
 #[cfg(target_os = "macos")]
 use super::macos::{hide_menu_bar_in_fullscreen, set_dock_icon};
 use super::{App, UserEvent};
-use crate::console::Console;
+use crate::console::{Console, ConsoleAction};
 use crate::gpu::Gpu;
 use crate::theme;
 
@@ -103,16 +103,27 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 self.request_redraw();
             }
-            UserEvent::Connected(result) => {
+            UserEvent::Connected(attempt, result) => {
+                if attempt != self.connect_attempt {
+                    return; // a newer attempt or a disconnect replaced this one
+                }
                 self.connecting = None;
                 match *result {
                     Ok(connected) => {
-                        let console = Console::new(
+                        if self.console.is_some() {
+                            self.handle_action(ConsoleAction::Disconnect);
+                        }
+                        let mut console = Console::new(
                             connected,
                             self.rt.handle().clone(),
                             self.proxy.clone(),
                             self.iso_fix,
                         );
+                        // It may open while the window is hidden or in the background.
+                        if self.occluded {
+                            console.set_visible(false);
+                        }
+                        console.set_window_focused(self.focused);
                         self.console = Some(console);
                         self.set_title();
                     }
@@ -126,9 +137,16 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 self.request_redraw();
             }
-            UserEvent::ClipSecret(secret) => {
-                if let Some(c) = &mut self.console {
+            // The keychain prompt may be answered after switching to another device.
+            UserEvent::ClipSecret(device, secret) => {
+                if let Some(c) = self.console_of(&device) {
                     c.on_clip_secret(secret);
+                }
+                self.request_redraw();
+            }
+            UserEvent::TargetSetup(device, secret) => {
+                if let Some(c) = self.console_of(&device) {
+                    c.open_target_setup(secret);
                 }
                 self.request_redraw();
             }
@@ -161,6 +179,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             WindowEvent::Occluded(occluded) => {
+                self.occluded = *occluded;
                 if let Some(c) = &mut self.console {
                     c.set_visible(!occluded);
                 }
@@ -225,7 +244,14 @@ impl ApplicationHandler<UserEvent> for App {
                         c.on_button(b, pressed);
                     }
                 }
-                if to_target {
+                // egui gets every release, or a drag it started would never end.
+                if to_target && pressed {
+                    // It never sees this press either, so a text field in use would keep the
+                    // keyboard and swallow what the user now types for the target.
+                    if let Some(id) = self.egui_ctx.memory(|m| m.focused()) {
+                        self.egui_ctx.memory_mut(|m| m.surrender_focus(id));
+                        self.request_redraw();
+                    }
                     return;
                 }
             }
@@ -255,6 +281,15 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // When a dialog, a text field or another window takes the keyboard, the target and the
+        // host-key tracking no longer see the releases of keys held at that moment.
+        let capturing = self.capturing_keyboard();
+        if std::mem::replace(&mut self.was_capturing, capturing)
+            && !capturing
+            && let Some(c) = &mut self.console
+        {
+            c.release_all();
+        }
         let now = Instant::now();
         let console_due = self.console.as_mut().and_then(|c| c.tick(now));
         let due = [console_due, self.egui_repaint_at]

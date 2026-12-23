@@ -34,6 +34,8 @@ pub enum ClipCommand {
     },
     /// The paste keystroke was sent: restore the previous clipboard soon.
     RestoreSoon,
+    /// A [`Local`] item was discarded, not sent: copying the same content again is new.
+    Forget,
 }
 
 struct Restore {
@@ -70,6 +72,7 @@ fn run(mut clip: Clipboard, cmds: mpsc::Receiver<ClipCommand>, local: mpsc::Send
     {
         dedup.observe_local(c.key());
     }
+    seq.mark_seen();
     let mut restore: Option<Restore> = None;
     loop {
         let timeout = restore.as_ref().map_or(TICK, |r| {
@@ -115,6 +118,15 @@ fn run(mut clip: Clipboard, cmds: mpsc::Receiver<ClipCommand>, local: mpsc::Send
                 }
                 continue;
             }
+            Ok(ClipCommand::Forget) => {
+                // shortcut: off Windows discarded content cannot be sent by copying it again,
+                // as every tick re-reads the clipboard and would send it unasked. Upgrade when
+                // `Sequence` can see changes there too.
+                if cfg!(windows) {
+                    dedup.reset();
+                }
+                continue;
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         }
@@ -145,9 +157,13 @@ fn run(mut clip: Clipboard, cmds: mpsc::Receiver<ClipCommand>, local: mpsc::Send
         tick = tick.wrapping_add(1);
         if let Some(content) = read(&mut clip, tick.is_multiple_of(IMAGE_EVERY))
             && dedup.observe_local(content.key())
-            && local.send(Local(content)).is_err()
         {
-            return;
+            // Again: a password can have been copied between the check above and the read.
+            if sensitive_checker.is_sensitive() || desktop_kit::clipboard::concealed() {
+                dedup.reset();
+            } else if local.send(Local(content)).is_err() {
+                return;
+            }
         }
     }
 }
@@ -347,6 +363,17 @@ impl SensitiveChecker {
     }
 
     fn is_sensitive(&mut self) -> bool {
+        // arboard reads through the same protocol there; X11 sees only what XWayland mirrors.
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            use wl_clipboard_rs::paste::{ClipboardType, Seat, get_mime_types};
+            if let Ok(types) = get_mime_types(ClipboardType::Regular, Seat::Unspecified) {
+                return types.contains("x-kde-passwordManagerHint");
+            }
+        }
+        self.is_sensitive_x11()
+    }
+
+    fn is_sensitive_x11(&mut self) -> bool {
         use x11rb::connection::Connection;
         use x11rb::protocol::Event;
         use x11rb::protocol::xproto::*;
