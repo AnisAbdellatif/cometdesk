@@ -68,7 +68,7 @@ impl Content {
         h.finalize().into()
     }
 
-    pub(crate) fn to_png(&self) -> Result<Vec<u8>> {
+    pub fn to_png(&self) -> Result<Vec<u8>> {
         let Content::Image {
             width,
             height,

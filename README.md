@@ -13,6 +13,7 @@ file transfer. macOS (Apple Silicon) first.
 | `crates/cometdesk-view` | Render pipeline, input mapping, QoS |
 | `crates/cometdesk-clip` | Noise-secured clipboard / file / notification protocol |
 | `crates/cometdesk-cli` | Command-line tool |
+| `crates/cometdesk-mcp` | Headless MCP server: lets AI agents see and control the target |
 | `apps/cometdesk-gui` | The desktop console |
 | `apps/cometdesk-agent` | Target-side agent (clipboard, info, update) |
 | `crates/cometdesk-mock` | Fake device for tests and for trying the app without hardware |
@@ -44,7 +45,7 @@ it in a local dmg, build it there (`cargo build --release -p cometdesk-agent`) a
 `COMETDESK_WINDOWS_AGENT=<path to cometdesk-agent.exe> scripts/package-dmg.sh`.
 
 The GUI, the CLI and `cometdesk-view` are built and tested on macOS only; the SDK, the protocol, the
-agent and the mock also build on Linux, the agent on Windows too.
+MCP server, the agent and the mock also build on Linux, the agent on Windows too.
 
 Verify:
 
@@ -61,7 +62,7 @@ Try it without a device: `cargo run -p cometdesk-mock -- --atx` starts a mock GL
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): data flow
 - [docs/protocol.md](docs/protocol.md): device protocol
 - [docs/clipboard-bridge.md](docs/clipboard-bridge.md): the agent, its relay on the Comet, and their protocol
-- [docs/automation.md](docs/automation.md): driving the GUI from scripts
+- [docs/automation.md](docs/automation.md): AI agents (headless MCP server) and driving the GUI from scripts
 - [bench/results.md](bench/results.md): power and latency measurements
 - [PRODUCT.md](PRODUCT.md), [DESIGN.md](DESIGN.md): product and visual design
 

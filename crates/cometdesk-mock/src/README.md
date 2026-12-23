@@ -14,3 +14,4 @@ Dev-only fake GLKVM device (TLS + REST + `/api/ws`) for SDK and CLI tests, built
 - `faults.rs`: fault injection (delay, forced status, dropped requests)
 - `tests/wire.rs`: raw-TLS protocol tests (keep-alive, pipelining, HEAD, Expect, limits, timeouts, WS faults)
 - `media.rs`: `/api/media/ws` direct H.264 from `clip.h264` (640x360, 30 fps, GOP 30, looped)
+- `relay.rs`: the clipboard bridge's relay (`--bridge`), so `cometdesk-agent` can connect

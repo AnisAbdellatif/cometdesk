@@ -7,6 +7,7 @@ mod faults;
 mod fixtures;
 mod http;
 mod media;
+mod relay;
 mod routes;
 mod stateful;
 mod ws;
@@ -46,6 +47,8 @@ pub struct Config {
     pub two_step_pending: u32,
     /// Report an ATX board and accept power actions.
     pub atx: bool,
+    /// Run the clipboard relay, for a real or fake `cometdesk-agent` at `agent_addr`.
+    pub bridge: bool,
     /// Serve several requests per connection (HTTP keep-alive) instead of closing after one.
     pub keep_alive: bool,
     /// Drop a connection that sends nothing for this long (stalled handshakes, idle
@@ -87,6 +90,7 @@ pub(crate) struct State {
     pub hid_frames: Mutex<Vec<Vec<u8>>>,
     pub ws_sessions: AtomicU32,
     pub viewers: AtomicU32,
+    pub relay: Option<relay::Relay>,
     pub push: broadcast::Sender<Push>,
 }
 
@@ -136,8 +140,13 @@ impl MockDevice {
 
     /// Like `start`, but binds `bind` (e.g. `127.0.0.1:8443`).
     pub async fn start_on(config: Config, bind: &str) -> std::io::Result<MockDevice> {
+        let relay = match config.bridge {
+            true => Some(relay::Relay::start().await?),
+            false => None,
+        };
         let state = Arc::new(State {
             config,
+            relay,
             acceptor: Mutex::new(acceptor()),
             tokens: Mutex::new(HashSet::new()),
             dev: Mutex::new(device::Device::new()),
@@ -181,6 +190,11 @@ impl MockDevice {
     /// `127.0.0.1:PORT`.
     pub fn host(&self) -> String {
         self.addr.to_string()
+    }
+
+    /// Where the target's agent connects (`--relay`), with [`Config::bridge`].
+    pub fn agent_addr(&self) -> Option<SocketAddr> {
+        self.state.relay.as_ref().map(|r| r.addr)
     }
 
     /// Simulates a factory reset / new certificate.
@@ -303,7 +317,8 @@ where
             .is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
         let keep = state.config.keep_alive && req.keep_alive;
         let fault = faults::apply(&state, &req).await;
-        if (req.path == "/api/ws" || req.path == "/api/media/ws") && upgrade {
+        let bridge = req.path == relay::WS_PATH && state.relay.is_some();
+        if (req.path == "/api/ws" || req.path == "/api/media/ws" || bridge) && upgrade {
             match fault {
                 faults::Fault::Drop => return Ok(()),
                 faults::Fault::Reply(r) => return http::write_reply(io, &r, false, false).await,
@@ -315,6 +330,8 @@ where
             }
             if req.path == "/api/media/ws" {
                 media::serve(state, io, &req).await;
+            } else if bridge {
+                relay::serve(state, io, &req).await;
             } else {
                 ws::serve(state, io, &req).await;
             }

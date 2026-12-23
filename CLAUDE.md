@@ -32,6 +32,7 @@ data flow, `PLAN.md` for goals and decisions, `docs/protocol.md` for the device 
 | GUI: clipboard bridge to the agent | `apps/cometdesk-gui/src/clipsync/` |
 | GUI: widgets, colours, icons | `apps/cometdesk-gui/src/theme/` |
 | CLI | `crates/cometdesk-cli/` |
+| Headless control by AI agents (MCP server, its tools) | `crates/cometdesk-mcp/` |
 | Test mock device (REST + /api/ws) | `crates/cometdesk-mock/` |
 | KVM-side bridge (RNDIS, Python) and target installers | `bridge/`, `docs/clipboard-bridge.md` |
 | Packaging, signing, release | `scripts/package-dmg.sh`, `scripts/sign-run.sh`, `.github/workflows/release.yml` |
