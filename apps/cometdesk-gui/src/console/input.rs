@@ -97,6 +97,11 @@ impl Console {
         {
             return Some(s);
         }
+        // The target never saw Right Cmd, so it would get the bare key. Modifiers pass: they can
+        // still be held when Right Cmd is released.
+        if pressed && self.mods.host_key && !actions::is_modifier(code) {
+            return None;
+        }
         self.mapper.key(code, pressed, repeat, &mut self.cmds);
         self.flush();
         None

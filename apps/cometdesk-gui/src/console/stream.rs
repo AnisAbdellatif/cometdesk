@@ -15,13 +15,16 @@ use crate::app::UserEvent;
 use crate::gpu::Gpu;
 
 impl Console {
-    pub(super) fn start_stream(&mut self) {
-        let _guard = self.rt.enter();
-        let prefer = self
-            .video_info
+    pub(super) fn codec(&self) -> cometdesk_media::Codec {
+        self.video_info
             .codec
             .map(Into::into)
-            .unwrap_or(cometdesk_media::Codec::H264);
+            .unwrap_or(cometdesk_media::Codec::H264)
+    }
+
+    pub(super) fn start_stream(&mut self) {
+        let _guard = self.rt.enter();
+        let prefer = self.codec();
         if self.transport.for_codec(prefer) != self.transport {
             self.notify(
                 "WebRTC with error correction can't carry H.265; using Direct while the device is on H.265"
@@ -167,7 +170,7 @@ impl Console {
     /// Clockwise degrees the renderer must rotate frames: only Direct frames arrive
     /// unrotated, the device rotates WebRTC video itself.
     pub fn video_rotation(&self) -> i32 {
-        if self.transport == Transport::Direct {
+        if self.transport.for_codec(self.codec()) == Transport::Direct {
             self.video_info.orientation.degrees()
         } else {
             0

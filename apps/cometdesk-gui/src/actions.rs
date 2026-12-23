@@ -106,6 +106,14 @@ pub fn is_host_key(code: KeyCode) -> bool {
     code == KeyCode::SuperRight
 }
 
+pub fn is_modifier(code: KeyCode) -> bool {
+    use KeyCode::*;
+    matches!(
+        code,
+        ShiftLeft | ShiftRight | ControlLeft | ControlRight | AltLeft | AltRight | SuperLeft
+    )
+}
+
 /// Matches a key press against the app shortcuts.
 ///
 /// - Host key (Right Cmd) + V / F / S / T: type clipboard, fullscreen, stats, toolbar.

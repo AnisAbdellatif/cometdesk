@@ -237,7 +237,7 @@ pub(crate) fn view(
         title: format!("cometdesk {}", session.host()),
         render,
         // The device turns WebRTC video itself.
-        rotation: match transport {
+        rotation: match transport.for_codec(prefer) {
             Transport::Direct => (config.orientation)
                 .and_then(Orientation::from_degrees)
                 .unwrap_or_default()

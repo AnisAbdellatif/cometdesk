@@ -58,6 +58,21 @@ fn copied_folder_stages_as_one_item() {
 }
 
 #[test]
+fn names_that_become_equal_are_both_kept() {
+    let dir = std::env::temp_dir().join(format!("cometdesk-equal-{}", std::process::id()));
+    let mut rx = FileReceiver::new(dir.clone());
+    for (id, name, data) in [(1, "d/a:1.txt", b"x"), (2, "d/a?1.txt", b"y")] {
+        rx.offer(id, name, 1, Purpose::Clipboard).unwrap();
+        rx.data(id, data).unwrap();
+        rx.end(id, true).unwrap();
+    }
+    let paths = rx.take_staged(&[1, 2]).unwrap();
+    assert_eq!(fs::read(paths[0].join("a_1.txt")).unwrap(), b"x");
+    assert_eq!(fs::read(paths[0].join("a_1 (1).txt")).unwrap(), b"y");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn folders_of_the_same_name_are_not_mixed() {
     let dir = std::env::temp_dir().join(format!("cometdesk-same-{}", std::process::id()));
     let mut rx = FileReceiver::new(dir.clone());

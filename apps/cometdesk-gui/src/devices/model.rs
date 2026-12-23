@@ -173,12 +173,13 @@ impl DevicesUi {
     }
 
     pub(super) fn connect(&mut self, device: SavedDevice) {
-        self.connect_edited(device, None, None, false);
+        self.connect_edited(device, None, None, true);
     }
 
     /// Connects after the device form: first moves the credentials saved for `old` (the device
-    /// before its address or user changed) and saves the `typed` password if `remember`. One
-    /// task, so that the typed password wins and the session finds the moved pairing.
+    /// before its address or user changed), then saves the `typed` password, or removes the
+    /// saved one unless `remember`. One task, so that the typed password wins and the session
+    /// finds the moved pairing.
     pub(super) fn connect_edited(
         &mut self,
         device: SavedDevice,
@@ -195,13 +196,14 @@ impl DevicesUi {
             {
                 tracing::warn!(%e, "could not move the saved password and pairing");
             }
-            if let Some(password) = &typed
-                && remember
-                && let Err(e) = store::set_password(&device, password)
-            {
-                tracing::warn!(%e, "could not save the password in the keychain");
-            }
+            let changed = typed.is_some() || !remember;
             let password = typed.or_else(|| store::password(&device));
+            if changed
+                && let Err(e) =
+                    store::set_password(&device, password.as_deref().filter(|_| remember))
+            {
+                tracing::warn!(%e, "could not update the password in the keychain");
+            }
             let _ = proxy.send_event(UserEvent::Password(device, password));
         });
     }
@@ -235,11 +237,12 @@ impl DevicesUi {
         }
     }
 
-    /// Saves a password in the keychain off the UI thread (fire and forget; errors are logged).
-    pub(super) fn save_password(&self, device: SavedDevice, password: String) {
+    /// Saves a password in the keychain, or removes the saved one, off the UI thread (fire and
+    /// forget; errors are logged).
+    pub(super) fn save_password(&self, device: SavedDevice, password: Option<String>) {
         self.rt.spawn_blocking(move || {
-            if let Err(e) = store::set_password(&device, &password) {
-                tracing::warn!(%e, "could not save the password in the keychain");
+            if let Err(e) = store::set_password(&device, password.as_deref()) {
+                tracing::warn!(%e, "could not update the password in the keychain");
             }
         });
     }

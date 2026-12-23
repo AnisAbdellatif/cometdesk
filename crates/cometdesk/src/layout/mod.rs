@@ -66,12 +66,13 @@ pub fn keymap_from_native(id: &str) -> Option<&'static str> {
         "xkb" => {
             let (code, variant) = v.split_once('+').unwrap_or((v, ""));
             match (code, variant) {
-                ("ch", "fr") => "fr-ch",
+                ("ch", v) if v.starts_with("fr") => "fr-ch",
                 ("ch", _) => "de-ch",
                 ("de" | "at", _) => "de",
                 ("us", _) => "en-us",
                 ("gb", _) => "en-gb",
                 ("be", _) => "fr-be",
+                ("ca", "eng") => "en-us",
                 ("ca", _) => "fr-ca",
                 ("br", _) => "pt-br",
                 ("dk", _) => "da",
@@ -320,6 +321,10 @@ mod native_tests {
     fn maps_native_ids() {
         assert_eq!(k("xkb:de+nodeadkeys"), Some("de"));
         assert_eq!(k("xkb:ch+fr"), Some("fr-ch"));
+        assert_eq!(k("xkb:ch+fr_nodeadkeys"), Some("fr-ch"));
+        assert_eq!(k("xkb:ch+de_mac"), Some("de-ch"));
+        assert_eq!(k("xkb:ca+eng"), Some("en-us"));
+        assert_eq!(k("xkb:ca"), Some("fr-ca"));
         assert_eq!(k("xkb:us"), Some("en-us"));
         assert_eq!(k("win:0807"), Some("de-ch"));
         assert_eq!(k("mac:com.apple.keylayout.German"), Some("de"));

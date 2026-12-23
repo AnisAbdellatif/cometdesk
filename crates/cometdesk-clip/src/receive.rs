@@ -254,7 +254,8 @@ impl FileReceiver {
             };
             let dir = root.join(&s.folders);
             create_restricted_dir_all(&dir).ok()?;
-            fs::rename(&s.file, dir.join(s.file.file_name()?)).ok()?;
+            // Two names can become the same one, by `sanitize` or on a case-insensitive disk.
+            fs::rename(&s.file, unique(&dir, s.file.file_name()?.to_str()?)).ok()?;
             let _ = s.file.parent().map(fs::remove_dir);
             let top = root.join(folder);
             if !paths.contains(&top) {

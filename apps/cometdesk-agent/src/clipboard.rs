@@ -157,9 +157,13 @@ fn run(mut clip: Clipboard, cmds: mpsc::Receiver<ClipCommand>, local: mpsc::Send
         tick = tick.wrapping_add(1);
         if let Some(content) = read(&mut clip, tick.is_multiple_of(IMAGE_EVERY))
             && dedup.observe_local(content.key())
-            && local.send(Local(content)).is_err()
         {
-            return;
+            // Again: a password can have been copied between the check above and the read.
+            if sensitive_checker.is_sensitive() || desktop_kit::clipboard::concealed() {
+                dedup.reset();
+            } else if local.send(Local(content)).is_err() {
+                return;
+            }
         }
     }
 }

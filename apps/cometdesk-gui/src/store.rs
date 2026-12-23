@@ -429,8 +429,9 @@ pub fn password(device: &SavedDevice) -> Option<String> {
     load(device).ok()?.password
 }
 
-pub fn set_password(device: &SavedDevice, password: &str) -> Result<(), String> {
-    update(device, |c| c.password = Some(password.to_owned()))
+/// Saves the password, or removes the saved one. Keeps the pairing secret.
+pub fn set_password(device: &SavedDevice, password: Option<&str>) -> Result<(), String> {
+    update(device, |c| c.password = password.map(str::to_owned))
 }
 
 /// Removes the device's password and pairing secret.
